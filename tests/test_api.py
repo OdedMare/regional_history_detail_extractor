@@ -99,3 +99,12 @@ def test_health():
     client, _ = _client()
     with client:
         assert client.get("/health").json()["database"] is True
+
+
+def test_committed_openapi_is_current():
+    """docs/openapi.json is regenerated with: python -m app.export_openapi"""
+    import json
+    from pathlib import Path
+
+    committed = json.loads(Path(__file__).parent.parent.joinpath("docs/openapi.json").read_text("utf-8"))
+    assert committed == create_app().openapi()

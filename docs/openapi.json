@@ -1,0 +1,823 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "regional_history_detail_extractor",
+    "description": "\nExtracts **when** and **where** from Hebrew operational reports in\n`regional_history.temp_data_store`: the event time (resolved against the\nreport's `insert_time`) and every grid coordinate (UTM 36N full or shortened,\nITM, WGS84), converted to WGS84 and written back as `geo` (SRID 4326).\n\nThe model reads the Hebrew; code checks what it returns. Full reference:\n`docs/API.md` in the repository.\n",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "service"
+        ],
+        "summary": "Database reachable, model configured",
+        "description": "Always 200; `database: false` when Postgres cannot be reached. Does\nnot call the model.",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/extract": {
+      "post": {
+        "tags": [
+          "extract"
+        ],
+        "summary": "Extract from free text (no database)",
+        "description": "Runs the extraction on any text. Reads and writes nothing, so it is\nthe place to try a report or a prompt change.",
+        "operationId": "extract_extract_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtractRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtractionOut"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The model failed (Hebrew detail).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/reports/{report_id}/extract": {
+      "post": {
+        "tags": [
+          "extract"
+        ],
+        "summary": "Extract one row and write it back",
+        "description": "Processes the row whatever its `extracted_at`. Writes `event_time`\nand `geo` where empty (or always, with `overwrite`), `extraction` and\n`extracted_at`. The body is optional.",
+        "operationId": "extract_report_reports__report_id__extract_post",
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Report Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ReportRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No row with that id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The model failed (Hebrew detail).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/batch": {
+      "post": {
+        "tags": [
+          "extract"
+        ],
+        "summary": "Extract the next unprocessed rows",
+        "description": "Rows with content and no `extracted_at` (all rows with `reprocess`),\noldest `insert_time` first, up to `limit`. Rows run\n`RHX_LLM_MAX_CONCURRENCY` at a time. A failed row is listed with its\nerror and not written; the response is still 200. Synchronous: size\n`limit` to your HTTP client's timeout.",
+        "operationId": "batch_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/BatchRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "BatchOut": {
+        "properties": {
+          "selected": {
+            "type": "integer",
+            "title": "Selected",
+            "description": "Rows picked for this batch."
+          },
+          "succeeded": {
+            "type": "integer",
+            "title": "Succeeded"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run"
+          },
+          "results": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ReportOut"
+                },
+                {
+                  "$ref": "#/components/schemas/ReportErrorOut"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Results"
+          }
+        },
+        "type": "object",
+        "required": [
+          "selected",
+          "succeeded",
+          "failed",
+          "dry_run",
+          "results"
+        ],
+        "title": "BatchOut"
+      },
+      "BatchRequest": {
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "description": "Most rows to process.",
+            "default": 50
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since",
+            "description": "Only rows with insert_time >= since."
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until",
+            "description": "Only rows with insert_time < until."
+          },
+          "reprocess": {
+            "type": "boolean",
+            "title": "Reprocess",
+            "description": "Include rows already processed (extracted_at set).",
+            "default": false
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "description": "Extract and return, write nothing.",
+            "default": false
+          },
+          "overwrite": {
+            "type": "boolean",
+            "title": "Overwrite",
+            "description": "As in ReportRequest.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "BatchRequest",
+        "examples": [
+          {
+            "dry_run": true,
+            "limit": 20
+          },
+          {
+            "limit": 200,
+            "since": "2025-01-23T00:00",
+            "until": "2025-01-24T00:00"
+          }
+        ]
+      },
+      "CoordinateOut": {
+        "properties": {
+          "raw": {
+            "type": "string",
+            "title": "Raw",
+            "description": "The coordinate exactly as written in the report."
+          },
+          "grid": {
+            "type": "string",
+            "enum": [
+              "UTM36N",
+              "UTM36N_SHORT",
+              "ITM",
+              "WGS84"
+            ],
+            "title": "Grid",
+            "description": "UTM36N (6/7 digits), UTM36N_SHORT (6/6, northing's leading 3 dropped), ITM (EPSG:2039) or WGS84 degrees."
+          },
+          "lat": {
+            "type": "number",
+            "title": "Lat",
+            "description": "WGS84 latitude, 6 decimals."
+          },
+          "lon": {
+            "type": "number",
+            "title": "Lon",
+            "description": "WGS84 longitude, 6 decimals."
+          },
+          "easting": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Easting",
+            "description": "Grid easting (null for WGS84)."
+          },
+          "northing": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Northing",
+            "description": "Grid northing, completed (3594828 for a written 594828)."
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "e.g. another reading also fell in the region."
+          }
+        },
+        "type": "object",
+        "required": [
+          "raw",
+          "grid",
+          "lat",
+          "lon"
+        ],
+        "title": "CoordinateOut"
+      },
+      "ErrorOut": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "description": "Hebrew error message."
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "ErrorOut"
+      },
+      "ExtractRequest": {
+        "properties": {
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Content",
+            "description": "The report text, as written."
+          },
+          "insert_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Insert Time",
+            "description": "When the report was written: the anchor every relative time (\"אמש\", \"לפני כשעה\") is resolved against. Naive local time in RHX_TIMEZONE; an offset is converted. Defaults to now."
+          }
+        },
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "title": "ExtractRequest",
+        "examples": [
+          {
+            "content": "*שומרון-* ז.א בשעה 20:30 סמוך ליצהר, נ.צ 714103/594828, א.נ.א.נ.",
+            "insert_time": "2025-01-23T21:00"
+          }
+        ]
+      },
+      "ExtractionOut": {
+        "properties": {
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "insert_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Insert Time",
+            "description": "The anchor used, local ISO."
+          },
+          "event_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Time",
+            "description": "Same as time.value; written to event_time."
+          },
+          "time": {
+            "$ref": "#/components/schemas/TimeOut"
+          },
+          "location": {
+            "$ref": "#/components/schemas/LocationOut"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "Everything rejected or doubtful, in English."
+          }
+        },
+        "type": "object",
+        "required": [
+          "content",
+          "insert_time",
+          "event_time",
+          "time",
+          "location",
+          "warnings"
+        ],
+        "title": "ExtractionOut"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthOut": {
+        "properties": {
+          "database": {
+            "type": "boolean",
+            "title": "Database",
+            "description": "A SELECT 1 succeeded."
+          },
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "description": "RHX_LLM_MODEL."
+          },
+          "model_url": {
+            "type": "string",
+            "title": "Model Url",
+            "description": "RHX_LLM_BASE_URL (normalised)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "database",
+          "model",
+          "model_url"
+        ],
+        "title": "HealthOut"
+      },
+      "LocationOut": {
+        "properties": {
+          "coordinates": {
+            "items": {
+              "$ref": "#/components/schemas/CoordinateOut"
+            },
+            "type": "array",
+            "title": "Coordinates",
+            "description": "In the order written, deduplicated."
+          },
+          "geo_wkt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Geo Wkt",
+            "description": "POINT for one coordinate, MULTIPOINT for several, null for none. SRID 4326, lon lat order. What is written to geo."
+          },
+          "location_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Text",
+            "description": "The place in the report's own words, e.g. \"סמוך ליצהר\"."
+          }
+        },
+        "type": "object",
+        "required": [
+          "coordinates",
+          "geo_wkt",
+          "location_text"
+        ],
+        "title": "LocationOut"
+      },
+      "ReportErrorOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "error": {
+            "type": "string",
+            "title": "Error",
+            "description": "Hebrew. The row was not written; the next batch retries it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "error"
+        ],
+        "title": "ReportErrorOut"
+      },
+      "ReportOut": {
+        "properties": {
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "insert_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Insert Time",
+            "description": "The anchor used, local ISO."
+          },
+          "event_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Time",
+            "description": "Same as time.value; written to event_time."
+          },
+          "time": {
+            "$ref": "#/components/schemas/TimeOut"
+          },
+          "location": {
+            "$ref": "#/components/schemas/LocationOut"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "Everything rejected or doubtful, in English."
+          },
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "reporter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reporter"
+          },
+          "origin_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin Group"
+          },
+          "saved": {
+            "type": "boolean",
+            "title": "Saved",
+            "description": "Whether the row was written (false on dry_run)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "content",
+          "insert_time",
+          "event_time",
+          "time",
+          "location",
+          "warnings",
+          "id",
+          "saved"
+        ],
+        "title": "ReportOut"
+      },
+      "ReportRequest": {
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "description": "Extract and return, write nothing.",
+            "default": false
+          },
+          "overwrite": {
+            "type": "boolean",
+            "title": "Overwrite",
+            "description": "Replace an existing event_time / geo. Without it only empty columns are filled. No coordinates never clears geo.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "ReportRequest",
+        "examples": [
+          {
+            "dry_run": true
+          }
+        ]
+      },
+      "TimeOut": {
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value",
+            "description": "Local ISO time, minute precision."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "text",
+              "text_clock",
+              "insert_time",
+              "none"
+            ],
+            "title": "Source",
+            "description": "text: the model's reading, checked. text_clock: an explicit \"בשעה HH:MM\" (model gave nothing usable). insert_time: no time in the report. none: no time and no insert_time."
+          },
+          "expression": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expression",
+            "description": "The words in the report that were read."
+          },
+          "precision": {
+            "type": "string",
+            "enum": [
+              "minute",
+              "hour",
+              "part_of_day",
+              "day",
+              "unknown"
+            ],
+            "title": "Precision",
+            "description": "How exact the value is."
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "source",
+          "expression",
+          "precision"
+        ],
+        "title": "TimeOut"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

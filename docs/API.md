@@ -1,0 +1,351 @@
+# API reference
+
+Base URL: wherever `uvicorn app.main:app` listens (e.g. `http://localhost:8000`).
+All bodies are JSON (`Content-Type: application/json`), UTF-8, Hebrew left as-is.
+
+The running service also serves:
+
+- `/docs`: Swagger UI, where you can try every route
+- `/redoc`: ReDoc
+- `/openapi.json`: the schema, also committed as [`openapi.json`](openapi.json)
+
+| Method | Path | Touches the table | Calls the model |
+|---|---|---|---|
+| `GET` | [`/health`](#get-health) | reads (`SELECT 1`) | no |
+| `POST` | [`/extract`](#post-extract) | no | yes |
+| `POST` | [`/reports/{id}/extract`](#post-reportsidextract) | reads one row, writes it back | yes |
+| `POST` | [`/batch`](#post-batch) | reads N rows, writes them back | yes, N times |
+
+There is no authentication. Run the service on a closed network or behind a proxy that adds it.
+
+---
+
+## Conventions
+
+**Times.** Every time in a request or response is a local wall-clock time
+in `RHX_TIMEZONE` (default `Asia/Jerusalem`), ISO 8601, without an offset:
+`2025-01-23T20:30`. That matches the table, whose `insert_time` and
+`event_time` are `timestamp` (no time zone). A request time *with* an
+offset (`2025-01-23T18:30:00Z`) is converted to local time first.
+
+**Coordinates.** Output is always WGS84 (EPSG:4326). `geo_wkt` is in
+**lon lat** order, as WKT and PostGIS expect: `POINT(35.2781560 32.4700770)`.
+The `lat`/`lon` fields are named explicitly.
+
+**Errors.** Every error is `{"detail": "<Hebrew message>"}`:
+
+| Status | When |
+|---|---|
+| `404` | `/reports/{id}/extract`: no row with that id |
+| `422` | The body failed validation (FastAPI's standard shape: `detail` is a list) |
+| `502` | The model was unreachable, timed out, or returned invalid JSON twice |
+| `500` | Anything else (for example, the database is down during a request) |
+
+`/batch` does **not** fail as a whole when single rows fail. Each failed
+row is listed with its error, and the response is still `200`.
+
+**Warnings.** Every result carries `warnings`: plain English strings naming
+what the service rejected or doubted, such as a model time outside the
+window or a coordinate that is not in the text. Warnings are not errors:
+the result is still valid and was still saved.
+
+---
+
+## `GET /health`
+
+Reports whether Postgres is reachable and which model is configured. Always
+returns `200`. It does not call the model, so a healthy response does not
+prove the model server is up. `POST /extract` does.
+
+```bash
+curl -s localhost:8000/health
+```
+
+```json
+{"database": true, "model": "gemma3:27b", "model_url": "http://localhost:11434/v1"}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `database` | bool | `SELECT 1` succeeded |
+| `model` | string | `RHX_LLM_MODEL` |
+| `model_url` | string | `RHX_LLM_BASE_URL`, with any pasted `/chat/completions` removed |
+
+---
+
+## `POST /extract`
+
+Extracts from any text. It reads nothing from and writes nothing to the
+table, so use it to try a report, a model, or a prompt change.
+
+### Request
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `content` | string | yes | The report text |
+| `insert_time` | datetime | no | The anchor for relative times. Default: now, in `RHX_TIMEZONE` |
+
+```bash
+curl -s localhost:8000/extract -H 'content-type: application/json' -d '{
+  "content": "*שומרון-* ז.א בשעה 20:30 סמוך ליצהר, נ.צ 714103/594828, א.נ.א.נ.",
+  "insert_time": "2025-01-23T21:00"
+}'
+```
+
+### Response `200`: an [extraction](#the-extraction-object)
+
+```json
+{
+  "content": "*שומרון-* ז.א בשעה 20:30 סמוך ליצהר, נ.צ 714103/594828, א.נ.א.נ.",
+  "insert_time": "2025-01-23T21:00",
+  "event_time": "2025-01-23T20:30",
+  "time": {
+    "value": "2025-01-23T20:30",
+    "source": "text",
+    "expression": "בשעה 20:30",
+    "precision": "minute",
+    "warnings": []
+  },
+  "location": {
+    "coordinates": [
+      {"raw": "714103/594828", "grid": "UTM36N_SHORT",
+       "lat": 32.470077, "lon": 35.278156,
+       "easting": 714103, "northing": 3594828, "warnings": []}
+    ],
+    "geo_wkt": "POINT(35.2781560 32.4700770)",
+    "location_text": "סמוך ליצהר"
+  },
+  "warnings": []
+}
+```
+
+---
+
+## `POST /reports/{id}/extract`
+
+Extracts one row of `temp_data_store`, identified by the `id` column the
+service adds on startup, and writes the result back. The row is processed
+even if it was processed before. The body is optional.
+
+### Request
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `dry_run` | bool | `false` | Extract and return; write nothing |
+| `overwrite` | bool | `false` | Replace an existing `event_time` / `geo` (see [write-back](#what-is-written-back)) |
+
+```bash
+curl -s -X POST localhost:8000/reports/1/extract                      # extract and save
+curl -s localhost:8000/reports/1/extract -H 'content-type: application/json' \
+     -d '{"dry_run": true}'                                         # look only
+```
+
+### Response `200`
+
+An [extraction](#the-extraction-object) plus the row's identity and the outcome:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | int | The row |
+| `reporter` | string \| null | From the row |
+| `origin_group` | string \| null | From the row |
+| `insert_time` | string \| null | From the row; the anchor that was used |
+| `saved` | bool | Whether the row was written (`false` on `dry_run`) |
+
+`404` means no row has that id. `502` means the model failed, and the row was not written.
+
+---
+
+## `POST /batch`
+
+Processes the next rows that need it, oldest `insert_time` first, and
+writes each one back as it finishes.
+
+**Which rows:** `content` is not empty, **and** `extracted_at IS NULL`
+(unless `reprocess`), **and** `insert_time` falls inside `[since, until)`
+when those are given. Rows with a NULL `insert_time` come last.
+
+**How:** `RHX_LLM_MAX_CONCURRENCY` rows run in parallel. A row whose model
+call fails is returned with its error and **not written**, so its
+`extracted_at` stays NULL and the next batch tries it again. The call is
+synchronous: it returns when every selected row is done. Size `limit` to
+your HTTP client's timeout. At roughly 5–20 s per row on a local model,
+`limit: 50` with concurrency 4 takes about 1–4 minutes.
+
+### Request (body optional)
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `limit` | int 1–1000 | `50` | Most rows to process |
+| `since` | datetime | — | Only `insert_time >= since` |
+| `until` | datetime | — | Only `insert_time < until` |
+| `reprocess` | bool | `false` | Include rows already processed |
+| `dry_run` | bool | `false` | Extract and return; write nothing (and so do not mark rows processed) |
+| `overwrite` | bool | `false` | As in `/reports/{id}/extract` |
+
+```bash
+# A first look: 20 rows, nothing written
+curl -s localhost:8000/batch -H 'content-type: application/json' -d '{"limit": 20, "dry_run": true}'
+
+# Process one day
+curl -s localhost:8000/batch -H 'content-type: application/json' \
+     -d '{"limit": 500, "since": "2025-01-23T00:00", "until": "2025-01-24T00:00"}'
+
+# Re-run everything after a prompt change, replacing earlier values
+curl -s localhost:8000/batch -H 'content-type: application/json' \
+     -d '{"limit": 1000, "reprocess": true, "overwrite": true}'
+```
+
+To drain the whole table, call `/batch` repeatedly until `selected` is `0`.
+Since a failing row is selected again on every call, stop when `succeeded`
+is `0`, not only when `selected` is `0`:
+
+```bash
+while :; do
+  r=$(curl -s localhost:8000/batch -H 'content-type: application/json' -d '{"limit": 100}')
+  echo "$r" | python -c 'import json,sys; d=json.load(sys.stdin); print(d["selected"], d["succeeded"], d["failed"])'
+  [ "$(echo "$r" | python -c 'import json,sys; print(json.load(sys.stdin)["succeeded"])')" = 0 ] && break
+done
+```
+
+### Response `200`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `selected` | int | Rows picked |
+| `succeeded` | int | Rows extracted (and saved, unless `dry_run`) |
+| `failed` | int | Rows that failed; not written |
+| `dry_run` | bool | Echo of the request |
+| `results` | array | One entry per row, in `insert_time` order: a [report result](#response-200-1) or a failure |
+
+A failure entry:
+
+```json
+{"id": 17, "error": "המודל לא ענה בתוך מגבלת הזמן (RHX_LLM_TIMEOUT_SECONDS)."}
+```
+
+---
+
+## The extraction object
+
+| Field | Type | Meaning |
+|---|---|---|
+| `content` | string | The text that was read |
+| `insert_time` | string \| null | The anchor that was used |
+| `event_time` | string \| null | The event time: `time.value`, repeated at the top level for convenience |
+| `time` | object | [Below](#time) |
+| `location` | object | [Below](#location) |
+| `warnings` | string[] | Everything rejected or doubted, including the warnings of `time` and of each coordinate |
+
+### `time`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `value` | string \| null | Local ISO time, minute precision. Date-only readings are midnight with `precision: "day"` |
+| `source` | enum | Where `value` came from (below) |
+| `expression` | string \| null | The words in the report that were read, e.g. `"בשעות הבוקר"` |
+| `precision` | enum | `minute` (an exact clock), `hour` ("לפני כשעה"), `part_of_day` (morning/evening/night), `day`, `unknown` |
+| `warnings` | string[] | e.g. `model time 2024-03-01T10:00 is outside the window around insert_time; ignored` |
+
+| `source` | Meaning |
+|---|---|
+| `text` | The model's reading of the report, accepted after the checks below |
+| `text_clock` | The model returned nothing usable; an explicit `בשעה HH:MM` / `HH:MM` in the text was used, on the anchor's day (the day before if that would be over an hour after the anchor) |
+| `insert_time` | No usable time in the report; `value` is `insert_time` itself |
+| `none` | No usable time and no `insert_time` |
+
+A model time is accepted only if it parses as ISO 8601 and lies between
+`insert_time − RHX_MAX_LOOKBACK_DAYS` (14) and `insert_time + RHX_MAX_LOOKAHEAD_HOURS` (24).
+
+How the model is told to read times (`app/bl/prompts/extract.md`):
+
+| In the report | Read as |
+|---|---|
+| `בשעה 20:30`, `בשעה 2030`, `שמונה וחצי בערב` | that clock time, anchor's day (the day before if later than the anchor) |
+| `23.01`, `23/1`, `23.1.25` | day.month, the anchor's year |
+| `לפני כשעה`, `לפני 4 שעות`, `לפני יומיים` | anchor minus that |
+| `היום`, `אתמול`, `שלשום` | that day |
+| `אמש` | the previous evening, ~21:00 |
+| `הלילה` | the night just past (~02:00) if the anchor is morning, else ~23:00 |
+| `ביום שני` | the most recent Monday not after the anchor |
+| `בשעות הבוקר` / `בצהריים` / `אחה"צ` / `בערב` / `בלילה` / `לפנות בוקר` | 08:00 / 12:00 / 15:00 / 19:00 / 23:00 / 05:00 |
+| nothing, `כעת`, `ברגעים אלו` | null → `source: "insert_time"` |
+
+### `location`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `coordinates` | array | Every coordinate in the report, in written order, deduplicated |
+| `geo_wkt` | string \| null | `POINT(lon lat)` for one, `MULTIPOINT((lon lat), …)` for several, null for none. This is what is written to `geo` |
+| `location_text` | string \| null | The place in the report's own words: `"ציר 'אצבע' סמוך לחוות גלעד"`, `"מעבר ריחן"`. Only the brigade tag (`שומרון`) when nothing more specific is written |
+
+Each coordinate:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `raw` | string | As written, e.g. `"714103/594828"` |
+| `grid` | enum | Which grid it was read as (below) |
+| `lat`, `lon` | float | WGS84, 6 decimals |
+| `easting`, `northing` | int \| null | The grid values; for `UTM36N_SHORT` the northing is completed (`594828` → `3594828`). Null for `WGS84` |
+| `warnings` | string[] | e.g. `ambiguous: 1 other readings fall inside the region` |
+
+| `grid` | Written as | Example → place |
+|---|---|---|
+| `UTM36N` | 6 digits / 7 digits (EPSG:32636) | `702818/3500548` → Hebron |
+| `UTM36N_SHORT` | 6 / 6, easting 550 000–850 000; the northing's leading `3` dropped | `714103/594828` → Jenin |
+| `ITM` | 6 / 6, easting 100 000–300 000 (EPSG:2039) | `219000/626000` → Jerusalem |
+| `WGS84` | `dd.ddd…` pair, either order | `32.4700, 35.2781` |
+
+Separators: `/` `,` `\` `;` `-` `|`, or whitespace only after a marker
+(`נ.צ`, `נ"צ`, `נקודת ציון`). Either number may come first. A reading
+counts only inside the region (lat 29.4–33.4, lon 34.2–35.95). If both
+orders fit, the written order wins and a warning says so. Phone numbers,
+unit numbers, road and hill numbers, counts and dates do not match.
+
+The model also lists the coordinates it sees. Each one it returns is
+parsed by the same code and kept **only if its digits appear in the
+report**. Otherwise it is dropped with the warning
+`model coordinate '…' is not in the report; dropped`.
+
+---
+
+## What is written back
+
+For `/reports/{id}/extract` and `/batch` without `dry_run`, one `UPDATE` per row:
+
+| Column | Written |
+|---|---|
+| `event_time` | `time.value`, if the column is NULL or `overwrite`, and the value is not null |
+| `geo` | `ST_GeomFromText(geo_wkt, 4326)`, if the column is NULL or `overwrite`, and there are coordinates. **No coordinates never clears an existing `geo`**, even with `overwrite` |
+| `extraction` | The full response object (`jsonb`), always |
+| `extracted_at` | `now()`, always. This marks the row processed |
+
+Columns the service adds on startup (`RHX_AUTO_MIGRATE=true`; idempotent,
+under an advisory lock):
+
+| Column | Type | Why |
+|---|---|---|
+| `id` | `bigserial`, unique index | The table had no key; existing rows are numbered when it is added |
+| `extracted_at` | `timestamptz` | So a report with nothing to find is not sent to the model on every batch |
+| `extraction` | `jsonb` | The whole result, queryable: `SELECT extraction->'location'->>'location_text' …` |
+
+Plus a partial index on `insert_time WHERE extracted_at IS NULL`, which `/batch` uses.
+
+Useful queries:
+
+```sql
+-- what is left
+SELECT count(*) FROM regional_history.temp_data_store WHERE extracted_at IS NULL;
+
+-- reports where the time is only the insert time
+SELECT id, content FROM regional_history.temp_data_store
+WHERE extraction->'time'->>'source' = 'insert_time';
+
+-- anything the service doubted
+SELECT id, extraction->'warnings' FROM regional_history.temp_data_store
+WHERE jsonb_array_length(extraction->'warnings') > 0;
+
+-- a place name but no coordinates: candidates for geocoding later
+SELECT id, extraction->'location'->>'location_text' FROM regional_history.temp_data_store
+WHERE geo IS NULL AND extraction->'location'->>'location_text' IS NOT NULL;
+```

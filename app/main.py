@@ -8,6 +8,9 @@
 | `POST /extract` | free text in, JSON out; touches no table |
 | `POST /reports/{id}/extract` | one row: extract, write back (unless `dry_run`) |
 | `POST /batch` | the next unprocessed rows (or a time range): extract, write back |
+
+Interactive docs at `/docs` (Swagger) and `/redoc`; schema at `/openapi.json`.
+Contracts in `contracts.py`; the reference in `docs/API.md`.
 """
 
 import logging
@@ -18,12 +21,15 @@ from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
 
 from app.bl.extractor import DetailExtractor
 from app.bl.report_service import ReportService
 from app.bl.time_resolver import TimeResolver
 from app.config import Settings, get_settings
+from app.contracts import (
+    BatchOut, BatchRequest, ErrorOut, ExtractionOut, ExtractRequest, HealthOut,
+    ReportOut, ReportRequest,
+)
 from app.dal.database import Database
 from app.dal.llm import OpenAIJsonClient
 from app.dal.reports_repository import ReportsRepository
@@ -31,25 +37,16 @@ from app.errors import ExtractorError
 
 _log = logging.getLogger("rhx")
 
+_DESCRIPTION = """
+Extracts **when** and **where** from Hebrew operational reports in
+`regional_history.temp_data_store`: the event time (resolved against the
+report's `insert_time`) and every grid coordinate (UTM 36N full or shortened,
+ITM, WGS84), converted to WGS84 and written back as `geo` (SRID 4326).
 
-class ExtractRequest(BaseModel):
-    content: str = Field(min_length=1)
-    insert_time: Optional[datetime] = None
-    """The anchor for relative times; naive local time. Defaults to now."""
-
-
-class ReportRequest(BaseModel):
-    dry_run: bool = False
-    overwrite: bool = False
-
-
-class BatchRequest(BaseModel):
-    limit: int = Field(default=50, ge=1, le=1000)
-    since: Optional[datetime] = None
-    until: Optional[datetime] = None
-    reprocess: bool = False
-    dry_run: bool = False
-    overwrite: bool = False
+The model reads the Hebrew; code checks what it returns. Full reference:
+`docs/API.md` in the repository.
+"""
+_MODEL_ERRORS = {502: {"model": ErrorOut, "description": "The model failed (Hebrew detail)."}}
 
 
 class Container:
@@ -91,14 +88,23 @@ def create_app(container: Optional[Container] = None) -> FastAPI:
         yield
         container.shutdown()
 
-    app = FastAPI(title="regional_history_detail_extractor", lifespan=lifespan)
+    app = FastAPI(title="regional_history_detail_extractor", version="0.1.0",
+                  description=_DESCRIPTION, lifespan=lifespan)
 
     @app.exception_handler(ExtractorError)
     async def _extractor_error(request: Request, exc: ExtractorError):
         return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
 
-    @app.get("/health")
+    _routes(app)
+    return app
+
+
+def _routes(app: FastAPI) -> None:
+    @app.get("/health", response_model=HealthOut, tags=["service"],
+             summary="Database reachable, model configured")
     def health(request: Request):
+        """Always 200; `database: false` when Postgres cannot be reached. Does
+        not call the model."""
         c = request.app.state.container
         try:
             database = c.repository.ping()
@@ -108,8 +114,11 @@ def create_app(container: Optional[Container] = None) -> FastAPI:
         return {"database": database, "model": c.settings.llm_model,
                 "model_url": c.settings.llm_base_url}
 
-    @app.post("/extract")
+    @app.post("/extract", response_model=ExtractionOut, tags=["extract"],
+              summary="Extract from free text (no database)", responses=_MODEL_ERRORS)
     def extract(body: ExtractRequest, request: Request):
+        """Runs the extraction on any text. Reads and writes nothing, so it is
+        the place to try a report or a prompt change."""
         c = request.app.state.container
         zone = ZoneInfo(c.settings.timezone)
         anchor = body.insert_time or datetime.now(zone).replace(second=0, microsecond=0)
@@ -117,19 +126,29 @@ def create_app(container: Optional[Container] = None) -> FastAPI:
             anchor = anchor.astimezone(zone).replace(tzinfo=None)
         return c.service.extract_text(body.content, anchor)
 
-    @app.post("/reports/{report_id}/extract")
+    @app.post("/reports/{report_id}/extract", response_model=ReportOut, tags=["extract"],
+              summary="Extract one row and write it back",
+              responses={404: {"model": ErrorOut, "description": "No row with that id."},
+                         **_MODEL_ERRORS})
     def extract_report(report_id: int, request: Request, body: Optional[ReportRequest] = None):
+        """Processes the row whatever its `extracted_at`. Writes `event_time`
+        and `geo` where empty (or always, with `overwrite`), `extraction` and
+        `extracted_at`. The body is optional."""
         body = body or ReportRequest()
         return request.app.state.container.service.extract_report(
             report_id, body.dry_run, body.overwrite)
 
-    @app.post("/batch")
+    @app.post("/batch", response_model=BatchOut, tags=["extract"],
+              summary="Extract the next unprocessed rows")
     def batch(request: Request, body: Optional[BatchRequest] = None):
+        """Rows with content and no `extracted_at` (all rows with `reprocess`),
+        oldest `insert_time` first, up to `limit`. Rows run
+        `RHX_LLM_MAX_CONCURRENCY` at a time. A failed row is listed with its
+        error and not written; the response is still 200. Synchronous: size
+        `limit` to your HTTP client's timeout."""
         body = body or BatchRequest()
         return request.app.state.container.service.run_batch(
             body.limit, body.since, body.until, body.reprocess, body.dry_run, body.overwrite)
-
-    return app
 
 
 app = create_app()

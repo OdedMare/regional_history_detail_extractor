@@ -1,40 +1,69 @@
 # regional_history_detail_extractor
 
-Reads Hebrew operational reports from `regional_history.temp_data_store`,
-extracts the event time and the coordinates, returns JSON per report and
-writes `event_time`, `geo` (SRID 4326) and `extraction` back.
+Read this before changing anything. User docs: [README.md](README.md).
+API reference: [docs/API.md](docs/API.md). Reasons: [docs/DECISIONS.md](docs/DECISIONS.md) (R1…).
+
+## Purpose
+
+Read Hebrew operational reports from `regional_history.temp_data_store`
+(database `spear`), extract the event time and the coordinates, return JSON
+per report, and write `event_time`, `geo` (SRID 4326), `extraction` and
+`extracted_at` back.
+
+## Commands
 
 ```bash
 pip install -e '.[dev]'
-python -m pytest -q
-RHX_TEST_DATABASE_URL=postgresql://... python -m pytest tests/test_postgres.py  # needs PostGIS
+python -m pytest -q                                   # no services needed
+RHX_TEST_DATABASE_URL=postgresql://... python -m pytest -q tests/test_postgres.py   # PostGIS
+python -m app.export_openapi                          # after any route/contract change
 uvicorn app.main:app --reload
 ```
 
-## Layout
+Python 3.11+. Settings: `app/config.py`, `RHX_` prefix, `OPENAI_API_KEY` unprefixed.
 
-- `app/config.py` -- settings (`RHX_` prefix; `OPENAI_API_KEY` unprefixed).
-- `app/dal/llm/` -- the OpenAI-compatible JSON client and its degradation
-  ladder, ported from PakashAgent's `backend/app/dal/llm/`.
-- `app/dal/database.py` -- psycopg 3 pool; `search_path` set per connection.
-- `app/dal/reports_repository.py` -- the only SQL owner; `migrate()` adds
-  `id`, `extracted_at`, `extraction`.
-- `app/bl/coordinates.py` -- grid detection and conversion. No model.
-- `app/bl/time_resolver.py` -- checks the model's time against `insert_time`.
-- `app/bl/extractor.py` -- one report: model reply + the two checks above.
-- `app/bl/report_service.py` -- one row / a batch, with write-back.
-- `app/bl/prompts/extract.md` -- the prompt.
-- `app/main.py` -- FastAPI routes and the composition root.
+## Architecture
 
-## Rules
+Business logic in `app/bl/` (no SQL, no HTTP); data access in `app/dal/`
+(no decisions). `app/main.py` is the only place they are wired together
+(`Container`).
 
-- **The model reads; code decides.** A coordinate is kept only if its digits
-  are in the report; a time only if it falls in the window around
-  `insert_time`. Coordinates are converted by pyproj, never by the model.
-- **Coordinates are scanned from the text even if the model misses them.**
-- **A failed row is not written**, so the next batch retries it.
-- **`geo` and `event_time` are filled only where empty** unless `overwrite`;
-  no coordinates never clears an existing `geo`.
-- Never log prompts, replies or report content -- counts and timings only.
-- Errors returned to callers are Hebrew (`app/errors.py`).
-- No file over 300 lines, no function over 50.
+| Path | Owns |
+|---|---|
+| `app/main.py` | Routes, `Container` (composition root), the error handler |
+| `app/contracts.py` | Request/response models: what `/docs` publishes |
+| `app/config.py` | `Settings` |
+| `app/errors.py` | `ExtractorError` and subclasses, each with an HTTP status; Hebrew messages |
+| `app/export_openapi.py` | Writes `docs/openapi.json` |
+| `app/bl/` | Extraction. See [app/bl/CLAUDE.md](app/bl/CLAUDE.md) |
+| `app/dal/` | Postgres and the model. See [app/dal/CLAUDE.md](app/dal/CLAUDE.md) |
+| `tests/` | See [tests/CLAUDE.md](tests/CLAUDE.md) |
+
+Request flow: route → `ReportService` → `DetailExtractor` (model call,
+then `TimeResolver` and `coordinates`) → `ReportsRepository.save`.
+
+## Locked rules
+
+- **The model reads; code decides** (R1). Nothing the model returns is
+  written without a check in `bl/`: coordinates must have their digits in the
+  report, times must fall in the window around `insert_time`.
+- **Coordinates are never converted by the model.** pyproj in
+  `bl/coordinates.py` only.
+- **The text is always scanned for coordinates**, model or not (R2).
+- **A failed row is not written** (R10). Never set `extracted_at` on failure.
+- **Fill, don't overwrite; never clear** (R9). `geo`/`event_time` only where
+  NULL unless `overwrite`; no coordinates never clears `geo`.
+- **SQL lives in `dal/reports_repository.py` and nowhere else.** `bl/`
+  never imports `psycopg`. Identifiers go through `psycopg.sql.Identifier`.
+- **Never log report content, prompts or replies.** Counts, ids, timings.
+- **Errors returned to callers are Hebrew**; `warnings` in results are English.
+- **`docs/openapi.json` is generated**, never edited by hand; a test fails
+  while it is stale. `docs/API.md` is hand-written: update it with any
+  change to a route, a field, a status code or the write-back.
+- **Times are naive local times** in `RHX_TIMEZONE`, as the table stores them.
+
+## Size rules
+
+No file over 300 lines, no function over 50. A concern that outgrows a file
+becomes a package whose `__init__.py` re-exports its public names and
+whose docstring has a table of which module owns what.

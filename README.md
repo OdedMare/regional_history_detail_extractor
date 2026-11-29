@@ -1,47 +1,54 @@
 # regional_history_detail_extractor
 
-שירות שלוקח דיווחים מבצעיים בעברית מהטבלה `regional_history.temp_data_store`
-(בבסיס `spear`), מחלץ בעזרת LLM את **זמן האירוע** ואת **המיקום** (נ"צ ותיאור
-מקום), ומחזיר JSON לכל דיווח. הוא גם כותב בחזרה לטבלה את `event_time` ואת `geo`.
+A service that reads Hebrew operational reports from
+`spear.regional_history.temp_data_store`, works out **when** each reported
+event happened and **where** (grid coordinates and the place named in
+words), returns one JSON object per report, and writes the result back to
+the table: `event_time`, `geo` (PostGIS, SRID 4326) and the full JSON.
 
-הספריות והחיבורים זהים ל-PakashAgent: `psycopg` 3 עם `psycopg_pool`, ה-SDK של
-`openai` מול שרת תואם OpenAI (Ollama / vLLM / OpenAI), `pydantic-settings`
-ו-FastAPI. נוסף רק `pyproj`, להמרת רשתות ל-WGS84.
+> שירות שמחלץ מדיווחים מבצעיים את זמן האירוע (גם משעה ותאריך, גם מביטויים
+> כמו "אמש" ו"לפני כשעה") ואת הנ"צ (UTM מלא ומקוצר, רשת ישראל, מעלות),
+> מחזיר JSON לכל דיווח וכותב `event_time` ו-`geo` בחזרה לטבלה.
 
-## הרצה
+It is built on the same stack and connection code as **PakashAgent**:
+`psycopg` 3 with `psycopg_pool`, the `openai` SDK against any
+OpenAI-compatible server (Ollama, vLLM, OpenAI), `pydantic-settings` and
+FastAPI. The one addition is `pyproj`, for grid → WGS84 conversion.
 
-```bash
-pip install -e '.[dev]'
-cp .env.example .env        # כתובת המודל וחיבור ה-Postgres
-uvicorn app.main:app --host 0.0.0.0 --port 8000
+- [What it does](#what-it-does)
+- [Quick start](#quick-start)
+- [Configuration](#configuration)
+- [API](#api)
+- [How extraction works](#how-extraction-works)
+- [The database](#the-database)
+- [Development](#development)
+- [Operations](#operations)
+- [Limitations](#limitations)
+
+Full API reference: [`docs/API.md`](docs/API.md). Design decisions:
+[`docs/DECISIONS.md`](docs/DECISIONS.md).
+
+---
+
+## What it does
+
+Input: a row of `temp_data_store`.
+
+```
+content     *שומרון-* ז.א בשעה 20:30 סמוך ליצהר, נ.צ 714103/594828, א.נ.א.נ.
+insert_time 2025-01-23 21:00
 ```
 
-או `docker build -t rhx . && docker run --env-file .env -p 8000:8000 rhx`.
-
-## API
-
-| Route | מה עושה |
-|---|---|
-| `GET /health` | האם הבסיס זמין, ואיזה מודל מוגדר |
-| `POST /extract` | `{"content": "...", "insert_time": "2025-01-23T15:03"}`: טקסט חופשי פנימה, JSON החוצה. לא נוגע בטבלה |
-| `POST /reports/{id}/extract` | דיווח אחד מהטבלה: חילוץ וכתיבה בחזרה. `{"dry_run": true}` לא כותב |
-| `POST /batch` | `{"limit": 50, "since": ..., "until": ..., "reprocess": false, "dry_run": false, "overwrite": false}`: הדיווחים הבאים שעוד לא עובדו |
-
-### הפלט לכל דיווח
+Output (abridged):
 
 ```json
 {
   "id": 1,
-  "reporter": "...",
-  "content": "*שומרון-* ז.א בשעה 20:30 סמוך ליצהר נ.צ 714103/594828",
-  "insert_time": "2025-01-23T21:00",
   "event_time": "2025-01-23T20:30",
-  "time": {"value": "2025-01-23T20:30", "source": "text",
-           "expression": "בשעה 20:30", "precision": "minute", "warnings": []},
+  "time": {"source": "text", "expression": "בשעה 20:30", "precision": "minute"},
   "location": {
     "coordinates": [{"raw": "714103/594828", "grid": "UTM36N_SHORT",
-                     "lat": 32.470077, "lon": 35.278156,
-                     "easting": 714103, "northing": 3594828, "warnings": []}],
+                     "lat": 32.470077, "lon": 35.278156}],
     "geo_wkt": "POINT(35.2781560 32.4700770)",
     "location_text": "סמוך ליצהר"
   },
@@ -50,49 +57,332 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 }
 ```
 
-`time.source`: `text` (המודל, אחרי בדיקה), `text_clock` ("בשעה HH:MM" מהטקסט,
-כשהמודל לא החזיר ערך תקין), `insert_time` (אין אזכור זמן, ולכן זמן הקליטה),
-`none`. `precision`: `minute` / `hour` / `part_of_day` / `day` / `unknown`.
+The table afterwards: `event_time = 2025-01-23 20:30`,
+`geo = POINT(35.278156 32.470077)` (SRID 4326), `extraction = {…}`,
+`extracted_at = now()`.
 
-## זמן
+```mermaid
+flowchart LR
+    T[(temp_data_store)] -->|content, insert_time| E[DetailExtractor]
+    E -->|prompt + anchor| M[LLM<br/>OpenAI-compatible]
+    M -->|event_time, coordinates,<br/>location_text| E
+    E --> TR[TimeResolver<br/>window check, fallbacks]
+    E --> C[coordinates.py<br/>regex + pyproj]
+    TR --> R[JSON result]
+    C --> R
+    R -->|event_time, geo,<br/>extraction, extracted_at| T
+```
 
-המודל מתרגם לזמן כל ביטוי: שעה ("בשעה 2030", "שמונה וחצי בערב"), תאריך
-("23.01"), ביטוי יחסי ("לפני כשעה", "לפני 4 שעות"), מילות יום ("אמש",
-"הלילה", "אתמול", "ביום שני") וחלקי יום ("בשעות הבוקר" → 08:00). העוגן הוא
-`insert_time`, באזור הזמן Asia/Jerusalem. הקוד לא סומך על התשובה כמות שהיא:
-זמן שאינו בפורמט ISO, או שרחוק מ-`insert_time` (יותר מ-14 ימים לפני או 24 שעות
-אחרי), נזרק. במקומו נלקחת שעה מפורשת מהטקסט, ואם אין כזו, `insert_time` עצמו.
+---
 
-## נ"צ
+## Quick start
 
-הרשת מזוהה לפי הספרות, כי טווחי ה-easting של הרשתות לא חופפים:
+Requirements: Python 3.11+, PostgreSQL with PostGIS (the `geo` column is
+`geometry(Geometry,4326)`), and an OpenAI-compatible model server.
 
-| נכתב | רשת | דוגמה |
+```bash
+git clone https://github.com/OdedMare/regional_history_detail_extractor
+cd regional_history_detail_extractor
+python -m venv .venv && . .venv/bin/activate
+pip install -e '.[dev]'
+
+cp .env.example .env
+# edit: RHX_DATABASE_URL / USER / PASSWORD, RHX_LLM_BASE_URL, RHX_LLM_MODEL
+
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+Then:
+
+```bash
+curl -s localhost:8000/health
+# try one report, nothing written:
+curl -s localhost:8000/extract -H 'content-type: application/json' \
+     -d '{"content": "ז.א בשעה 20:30 נ.צ 714103/594828", "insert_time": "2025-01-23T21:00"}'
+# a first batch from the table, nothing written:
+curl -s localhost:8000/batch -H 'content-type: application/json' -d '{"limit": 20, "dry_run": true}'
+# for real:
+curl -s localhost:8000/batch -H 'content-type: application/json' -d '{"limit": 100}'
+```
+
+Swagger UI is at `http://localhost:8000/docs`.
+
+### Docker
+
+```bash
+docker build -t regional-history-extractor .
+docker run --rm --env-file .env -p 8000:8000 regional-history-extractor
+```
+
+From inside a container, a model or database on the host is
+`host.docker.internal`, not `localhost`.
+
+---
+
+## Configuration
+
+Settings come from environment variables or a `.env` file in the working
+directory. Every name is prefixed `RHX_` except `OPENAI_API_KEY`, which is
+read unprefixed, as the OpenAI SDK expects (and as in PakashAgent).
+See [`.env.example`](.env.example).
+
+### Model
+
+| Variable | Default | Meaning |
 |---|---|---|
-| 6 / 7 ספרות | UTM 36N מלא (EPSG:32636) | `702818/3500548` → חברון |
-| 6 / 6, easting 550k–850k | UTM 36N מקוצר (ה-3 המוביל של ה-northing הושמט) | `714103/594828` → ג'נין |
-| 6 / 6, easting 100k–300k | רשת ישראל החדשה ITM (EPSG:2039) | `219000/626000` → ירושלים |
-| `dd.ddd, dd.ddd` | WGS84 עשרוני, בכל סדר | `32.47, 35.28` |
+| `RHX_LLM_BASE_URL` | `http://localhost:11434/v1` | OpenAI-compatible endpoint. A pasted `…/chat/completions` is trimmed |
+| `RHX_LLM_MODEL` | `gemma3:27b` | Model id as the server names it |
+| `OPENAI_API_KEY` | empty | Leave empty for local servers; a placeholder is sent |
+| `RHX_LLM_TIMEOUT_SECONDS` | `300` | Read ceiling of one completion. `0` = none (connecting stays bounded at 30 s) |
+| `RHX_LLM_REASONING_EFFORT` | empty | `off`/`low`/`medium`/`high` for reasoning models. Sent as `reasoning_effort` (gpt-oss, o-series) or `chat_template_kwargs.enable_thinking` (Qwen3). Empty sends nothing |
+| `RHX_LLM_MAX_CONCURRENCY` | `4` | Rows in flight during a batch. Ollama: 1–2. vLLM/TGI: 16+ |
 
-המפרידים הנתמכים הם `/` `,` `\` `;` `-` `|`, ורווח בלבד רק כשהוא מופיע אחרי
-"נ.צ". נבדקים שני הסדרים (easting קודם או northing קודם), ומתקבלת רק קריאה
-שנופלת בתוך האזור. כמה נקודות בדיווח אחד נשמרות כ-`MULTIPOINT`.
+The model server's TLS certificate is not verified, as in PakashAgent,
+because the deployment's model servers use internal certificates.
 
-גם המודל מחזיר את הנ"צ שמצא, אבל כל מחרוזת שהוא מחזיר עוברת אותו פענוח,
-ונשמרת רק אם הספרות שלה כתובות בדיווח. כך נ"צ שהמודל המציא לא נשמר. במקביל
-הטקסט נסרק גם בלי המודל, כך שנ"צ שהמודל פספס לא הולך לאיבוד. דיווח עם שם מקום
-בלי נ"צ מקבל `geo = NULL`, ושם המקום נשמר ב-`location_text`.
+### Database
 
-## שינויים בטבלה
+| Variable | Default | Meaning |
+|---|---|---|
+| `RHX_DATABASE_URL` | `postgresql://localhost:5432/spear` | `jdbc:postgresql://…` is accepted |
+| `RHX_DATABASE_USER` / `_PASSWORD` / `_HOST` / `_PORT` / `_NAME` | empty | Each overrides the same part of the URL |
+| `RHX_DATABASE_SCHEMA` | `regional_history` | Also set as `search_path` on every connection |
+| `RHX_DATABASE_TABLE` | `temp_data_store` | |
+| `RHX_DATABASE_POOL_SIZE` | `8` | Pooled connections. Keep ≥ `RHX_LLM_MAX_CONCURRENCY` + 2 |
+| `RHX_AUTO_MIGRATE` | `true` | Add `id`, `extracted_at`, `extraction` on startup (see [The database](#the-database)) |
 
-בעלייה (`RHX_AUTO_MIGRATE=true`) נוספים לטבלה, באופן אידמפוטנטי ותחת advisory
-lock, שלושה עמודים:
+### Extraction
 
-- `id BIGSERIAL`: לטבלה לא היה מפתח. השורות הקיימות ממוספרות אוטומטית.
-- `extracted_at timestamptz`: מתי השורה עובדה, כדי שדיווח בלי נ"צ לא יישלח
-  שוב למודל בכל batch.
-- `extraction jsonb`: ה-JSON המלא.
+| Variable | Default | Meaning |
+|---|---|---|
+| `RHX_TIMEZONE` | `Asia/Jerusalem` | The zone `insert_time`/`event_time` are written in |
+| `RHX_MAX_LOOKBACK_DAYS` | `14` | A model time earlier than `insert_time` minus this is rejected |
+| `RHX_MAX_LOOKAHEAD_HOURS` | `24` | A model time later than `insert_time` plus this is rejected |
+| `RHX_LOG_LEVEL` | `INFO` | |
 
-`geo` ו-`event_time` מתמלאים רק כשהם ריקים, אלא אם נשלח `overwrite`. גם עם
-`overwrite`, תוצאה בלי נ"צ לא מוחקת `geo` קיים. שורה שהמודל נכשל בה לא נכתבת,
-וה-batch הבא ינסה אותה שוב.
+---
+
+## API
+
+| Method | Path | Does |
+|---|---|---|
+| `GET` | `/health` | Database reachable? Which model? |
+| `POST` | `/extract` | Free text in, JSON out. Touches no table |
+| `POST` | `/reports/{id}/extract` | One row: extract and write back (`dry_run`, `overwrite`) |
+| `POST` | `/batch` | Next unprocessed rows: extract and write back (`limit`, `since`, `until`, `reprocess`, `dry_run`, `overwrite`) |
+
+Every field, status code and example is in [`docs/API.md`](docs/API.md).
+The OpenAPI schema is served at `/openapi.json` and committed as
+[`docs/openapi.json`](docs/openapi.json).
+
+---
+
+## How extraction works
+
+**The model reads the Hebrew; code decides what to believe.** The model
+(prompt: [`app/bl/prompts/extract.md`](app/bl/prompts/extract.md)) returns
+an event time, the coordinate strings it sees, and the place in words.
+Then:
+
+### Time
+
+The model resolves every kind of expression against the report's
+`insert_time` (given to it with the Hebrew weekday):
+
+| Kind | Examples |
+|---|---|
+| Clock | `בשעה 20:30`, `בשעה 2030`, `שמונה וחצי בערב`, `רבע לתשע` |
+| Date | `23.01`, `23/1`, `23.1.25` (day.month) |
+| Relative | `לפני כשעה`, `לפני 4 שעות`, `לפני יומיים` |
+| Day words | `היום`, `אתמול`, `שלשום`, `אמש`, `הלילה`, `ביום שני` |
+| Part of day | `בשעות הבוקר` 08:00, `בצהריים` 12:00, `אחה"צ` 15:00, `בערב` 19:00, `בלילה` 23:00 |
+
+`app/bl/time_resolver.py` then:
+
+1. keeps the model's time if it is ISO 8601 and within
+   [`insert_time − 14 d`, `insert_time + 24 h`] → `source: "text"`;
+2. otherwise takes an explicit `בשעה HH:MM` / `HH:MM` from the text, on the
+   anchor's day (the day before if it would be over an hour after the
+   anchor) → `source: "text_clock"`;
+3. otherwise uses `insert_time` itself → `source: "insert_time"`. A report
+   is usually written right after the event, so this fallback is flagged,
+   not hidden.
+
+`precision` says how exact the result is: `minute`, `hour`,
+`part_of_day`, `day` or `unknown`.
+
+### Coordinates
+
+`app/bl/coordinates.py` scans the text itself, **whether or not the model
+found anything**, and identifies the grid from the digits. The easting
+ranges of the grids do not overlap, so the grid is never ambiguous:
+
+| Written | Grid | Example → place |
+|---|---|---|
+| 6 / 7 digits | UTM 36N (EPSG:32636) | `702818/3500548` → Hebron |
+| 6 / 6, easting 550k–850k | UTM 36N, northing's leading `3` dropped (the common short form) | `714103/594828` → Jenin |
+| 6 / 6, easting 100k–300k | Israeli TM Grid (EPSG:2039) | `219000/626000` → Jerusalem |
+| `dd.ddd, dd.ddd` | WGS84 degrees, either order | `32.4700, 35.2781` |
+
+- Separators: `/ , \ ; - |`, or whitespace only after `נ.צ` / `נ"צ` / `נקודת ציון`.
+- Both orders (easting first or northing first) are tried; only readings
+  inside the region (lat 29.4–33.4, lon 34.2–35.95) count.
+- Phone numbers, unit/road/hill numbers, counts and dates do not match.
+- Several coordinates in one report → `MULTIPOINT`.
+
+The coordinate strings the model returns are parsed by the same code and
+kept **only if their digits are in the report**, so a hallucinated
+coordinate never reaches `geo`. The model's contribution is catching
+layouts the regex misses, such as the two numbers on separate lines.
+
+A report naming a place without coordinates (`סמוך לחוות גלעד`) gets
+`geo = NULL` and the place in `location_text`, ready for a gazetteer later.
+
+### The model client
+
+`app/dal/llm/` is PakashAgent's client, trimmed:
+
+- **Degradation ladder.** It tries `json_schema` → `json_object` → plain →
+  plain with the system prompt merged into the user turn. It steps down
+  only on a 400 and remembers the rung that worked, so a server that
+  refuses `json_schema` costs that round-trip once.
+- **Parse retry.** If the reply is not valid JSON, the reply and a
+  correction are sent back once. Two failures raise a Hebrew error.
+- **Transient retry.** Connection errors, 429 and 5xx are retried up to 3
+  times with jittered backoff and `Retry-After` honoured. A read timeout
+  is not retried.
+- **Context overflow.** A prompt over the context window raises a clear
+  error instead of walking the ladder.
+- **Logging.** Only counts and timings are logged, never the prompt or the
+  reply.
+
+---
+
+## The database
+
+The service expects the table as it exists in `spear`:
+
+| Column | Type | Used for |
+|---|---|---|
+| `content` | text | Read: the report |
+| `reporter` | text | Read, returned |
+| `insert_time` | timestamp | Read: the anchor; batch order and filters |
+| `geo` | geometry(Geometry,4326) | **Written** |
+| `event_time` | timestamp | **Written** |
+| `origin_group` | text | Read, returned |
+| `Essence`, `Sub-essence` | text | Not touched |
+
+On startup (`RHX_AUTO_MIGRATE=true`) it adds, idempotently and under an
+advisory lock so several replicas can start together:
+
+| Column | Type | Why |
+|---|---|---|
+| `id` | `bigserial` + unique index | The table had no key to write back by. Existing rows are numbered when it is added |
+| `extracted_at` | `timestamptz` | Marks a row processed, so a report with nothing to find is not re-sent on every batch |
+| `extraction` | `jsonb` | The full result, queryable |
+
+and a partial index on `insert_time WHERE extracted_at IS NULL`.
+
+If the database user may not `ALTER TABLE`, run these once as an owner and
+set `RHX_AUTO_MIGRATE=false`:
+
+```sql
+ALTER TABLE regional_history.temp_data_store ADD COLUMN IF NOT EXISTS id BIGSERIAL;
+CREATE UNIQUE INDEX IF NOT EXISTS temp_data_store_rhx_id_idx ON regional_history.temp_data_store (id);
+ALTER TABLE regional_history.temp_data_store ADD COLUMN IF NOT EXISTS extracted_at timestamptz;
+ALTER TABLE regional_history.temp_data_store ADD COLUMN IF NOT EXISTS extraction jsonb;
+CREATE INDEX IF NOT EXISTS temp_data_store_rhx_pending_idx
+    ON regional_history.temp_data_store (insert_time) WHERE extracted_at IS NULL;
+```
+
+Write-back rules:
+
+- `event_time` and `geo` are filled **only where NULL**, unless `overwrite`.
+- No coordinates **never clears** an existing `geo`, even with `overwrite`.
+- `extraction` and `extracted_at` are always written.
+- A row whose model call failed is **not written at all**, so it stays
+  pending and the next batch retries it.
+
+---
+
+## Development
+
+```bash
+pip install -e '.[dev]'
+python -m pytest -q                       # unit + API tests, no services needed
+```
+
+The database tests run against a real PostgreSQL with PostGIS. They create
+and drop their own schema, `rhx_test_regional_history`:
+
+```bash
+RHX_TEST_DATABASE_URL=postgresql://postgres@localhost:5432/postgres python -m pytest -q tests/test_postgres.py
+```
+
+After changing a route or a contract, regenerate the committed schema (a
+test fails until you do):
+
+```bash
+python -m app.export_openapi
+```
+
+Layout:
+
+```
+app/
+  main.py                 FastAPI routes + composition root (Container)
+  contracts.py            request/response models (what /docs shows)
+  config.py               Settings (RHX_ env, .env)
+  errors.py               Hebrew errors with HTTP status
+  export_openapi.py       writes docs/openapi.json
+  bl/                     decisions, no SQL, no HTTP
+    extractor.py          one report → result (model + checks)
+    coordinates.py        grid detection and conversion, no model
+    time_resolver.py      checks the model's time, fallbacks
+    report_service.py     one row / a batch, with write-back
+    prompts/extract.md    the prompt
+  dal/                    fetches and sends, no decisions
+    database.py           psycopg pool
+    reports_repository.py the only SQL; migrate()
+    llm/                  the OpenAI-compatible JSON client
+tests/                    pytest; fakes.py holds the fake model
+docs/
+  API.md                  the API reference
+  DECISIONS.md            why things are the way they are
+  openapi.json            generated schema
+```
+
+Each directory has a `CLAUDE.md` with its rules.
+
+---
+
+## Operations
+
+- **Draining the table:** call `/batch` repeatedly; stop when `succeeded`
+  is `0` (failing rows are selected again every time). There is a loop in
+  [`docs/API.md`](docs/API.md#post-batch).
+- **Throughput:** one model call per report. Concurrency is
+  `RHX_LLM_MAX_CONCURRENCY`; keep `RHX_DATABASE_POOL_SIZE` above it.
+- **After changing the prompt or model:** re-run with
+  `{"reprocess": true, "overwrite": true}`, ideally on a date range first,
+  with `dry_run`.
+- **Logs:** `rhx.llm` writes one line per model call (model, ladder rung,
+  tokens, retries, seconds); `rhx.reports` writes one line per failed row.
+  Report text is never logged.
+- **Quality checks:** the SQL in [`docs/API.md`](docs/API.md#what-is-written-back)
+  finds rows whose time is only `insert_time`, rows with warnings, and
+  places without coordinates.
+
+---
+
+## Limitations
+
+- **No geocoding.** Place names are returned as text; `geo` is set only
+  from coordinates written in the report.
+- **One event time per report.** A report covering several events gets the
+  first event's time.
+- **MGRS** (`36R YA 12345 67890`) and degrees-minutes-seconds are not read.
+- **Region-bound.** Readings outside Israel / Judea and Samaria / Gaza are
+  discarded by design. Widen `_REGION` in `coordinates.py` if needed.
+- **No authentication** on the API. Run it on a closed network.
+- `/batch` is synchronous; for very large backlogs, call it in a loop.

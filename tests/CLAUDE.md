@@ -1,0 +1,28 @@
+# Tests
+
+```bash
+python -m pytest -q
+RHX_TEST_DATABASE_URL=postgresql://postgres@localhost:5432/postgres python -m pytest -q tests/test_postgres.py
+```
+
+| File | Covers | Needs |
+|---|---|---|
+| `test_coordinates.py` | Grid detection, both orders, separators, non-coordinates, WKT | — |
+| `test_time_resolver.py` | Window check, offsets, clock fallback, insert_time fallback | — |
+| `test_extractor.py` | Model reply + checks: invented coordinates dropped, missed ones found | — |
+| `test_llm_client.py` | Ladder step-down and memory, parse retry, overflow, URL normalising | — |
+| `test_api.py` | Routes, status codes, dry_run, batch failures, `docs/openapi.json` freshness | — |
+| `test_postgres.py` | `migrate` (idempotent, numbers rows), `pending`, `save` rules, SRID | PostgreSQL + PostGIS; skipped without `RHX_TEST_DATABASE_URL` |
+
+## Rules
+
+- **No test calls a real model.** Use `fakes.FakeLLM` (a fixed reply or an
+  error) or the fake OpenAI client in `test_llm_client.py`.
+- **`test_postgres.py` owns its schema** (`rhx_test_regional_history`) and
+  drops it; never point it at the real `regional_history` schema.
+- **Coordinates are asserted by place**, against known points: 714103/594828
+  is Jenin (32.470, 35.278), 702818/3500548 is Hebron (31.622, 35.138).
+- **A bug found in a real report becomes a test** with that report's text
+  (or the smallest part of it that reproduces it).
+- Settings in tests: `Settings(_env_file=None, …)`, so a developer's `.env`
+  cannot change a result.

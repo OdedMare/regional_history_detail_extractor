@@ -1,0 +1,33 @@
+# Business logic (`app/bl/`)
+
+Decides what a report says. No SQL, no HTTP, no `psycopg`.
+
+| File | Owns |
+|---|---|
+| `extractor.py` | `DetailExtractor.extract(content, insert_time)`: one model call, then the checks below; the response schema sent to the model (`SCHEMA`) |
+| `coordinates.py` | Finding coordinates in text, deciding the grid, converting to WGS84, WKT. **No model** |
+| `time_resolver.py` | `TimeResolver.resolve`: accept the model's time or fall back (`text` → `text_clock` → `insert_time` → `none`) |
+| `report_service.py` | One row / a batch: extract, write back through the repository, collect per-row errors |
+| `prompts/extract.md` | The system prompt |
+
+## Rules
+
+- **`coordinates.py` is pure.** Regex and pyproj; testable without a model or
+  a database. Grid ranges (`_grid_readings`) and the region (`_REGION`) live
+  there and only there.
+- **A coordinate from the model goes through `find_coordinates` and
+  `digits_in`.** Never append a model coordinate without both.
+- **The time window is the check on the model's time.** Do not widen it to
+  let a bad reading through; widen it only through settings
+  (`RHX_MAX_LOOKBACK_DAYS`, `RHX_MAX_LOOKAHEAD_HOURS`).
+- **The clock fallback requires `בשעה`/`בשעות`/`שעה` or a colon.** A bare
+  `ב-1500` is metres as often as a time.
+- **The prompt and `SCHEMA` change together.** A field added to one is
+  added to the other, to `contracts.py`, to `docs/API.md`, and to a test.
+- **A prompt change is a behaviour change.** Test it on real reports with
+  `POST /extract` or `/batch` with `dry_run` before re-running a batch with
+  `overwrite`.
+- **`report_service` catches per row.** An exception in one row becomes
+  `{"id", "error"}`; it must never abort the batch or write the row.
+- Result dicts are the response shape: keep them in step with
+  `app/contracts.py` (FastAPI validates every response against it).
