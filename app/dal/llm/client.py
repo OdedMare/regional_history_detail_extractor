@@ -44,7 +44,10 @@ class OpenAIJsonClient:
         # pays that 400 round-trip again before stepping down.
         self._first_rungs = {}
 
-    def complete_json(self, system: str, user: str, schema=None) -> dict:
+    def complete_json(self, system: str, user: str, schema=None, meta=None) -> dict:
+        """The reply as a dict. `meta`, when given, is filled with how the
+        call went: model, rung, attempts, tokens, seconds, and the model's
+        own reasoning if the server returned it (for the UI's trace)."""
         settings = self._settings
         started = time.monotonic()
         messages = [
@@ -58,7 +61,7 @@ class OpenAIJsonClient:
             rungs = ladder.attempts(
                 messages, schema, settings.llm_reasoning_effort, settings.llm_model,
             )
-            content, current, rung = ladder.complete(
+            content, current, rung, reasoning = ladder.complete(
                 self._get_client(), settings.llm_model, rungs,
                 self._first_rungs.get(rung_key, 0),
             )
@@ -75,6 +78,12 @@ class OpenAIJsonClient:
                 ]
                 continue
             self._log(usage, started, attempt, rung)
+            if meta is not None:
+                meta.update(
+                    model=settings.llm_model, rung=ladder.rung_name(rungs[rung]),
+                    attempts=attempt + 1, seconds=round(time.monotonic() - started, 2),
+                    reasoning_content=reasoning, **usage,
+                )
             return result
         self._log(usage, started, _MAX_JSON_ATTEMPTS - 1, -1, failed=True)
         raise ModelError("המודל החזיר JSON לא תקין פעמיים: " + last_error)

@@ -20,6 +20,8 @@ from datetime import datetime, timedelta
 from typing import List, Optional
 from zoneinfo import ZoneInfo
 
+_PRECISION_HE = {"minute": "דקה", "hour": "שעה", "part_of_day": "חלק מהיום",
+                 "day": "יום", "unknown": "לא ידוע"}
 PRECISIONS = ("minute", "hour", "part_of_day", "day", "unknown")
 # "בשעה 2030" / "בשעה 20:30" / a bare "20:30" (the colon required: a bare
 # "ב-1500" is as often metres as a time).
@@ -37,10 +39,13 @@ class TimeResult:
     expression: Optional[str] = None
     precision: str = "unknown"
     warnings: List[str] = field(default_factory=list)
+    steps: List[str] = field(default_factory=list)
+    """How the value was decided, in Hebrew, for the UI's trace. Not stored."""
 
     def as_dict(self) -> dict:
         data = asdict(self)
-        data["value"] = self.value.isoformat(timespec="minutes") if self.value else None
+        data.pop("steps")
+        data["value"] = _iso(self.value)
         return data
 
 
@@ -56,21 +61,49 @@ class TimeResolver:
         expression = _text(model_reply.get("time_expression"))
         precision = model_reply.get("precision")
         precision = precision if precision in PRECISIONS else "unknown"
+        steps = [self._model_step(model_reply, expression, precision)]
         value = self._parse(model_reply.get("event_time"), warnings)
-        if value is not None and anchor is not None and not self._in_window(value, anchor):
-            warnings.append("model time %s is outside the window around insert_time; ignored"
-                            % value.isoformat(timespec="minutes"))
-            value = None
+        if value is None and _text(model_reply.get("event_time")) is not None:
+            steps.append("✗ הערך של המודל אינו זמן תקין (ISO 8601), ולכן נדחה")
+        if value is not None and anchor is not None:
+            low, high = anchor - self._lookback, anchor + self._lookahead
+            if self._in_window(value, anchor):
+                steps.append("✓ %s בתוך החלון הסביר סביב זמן הקליטה (%s עד %s)"
+                             % (_iso(value), _iso(low), _iso(high)))
+            else:
+                warnings.append("model time %s is outside the window around insert_time; "
+                                "ignored" % _iso(value))
+                steps.append("✗ %s מחוץ לחלון הסביר (%s עד %s), ולכן נדחה"
+                             % (_iso(value), _iso(low), _iso(high)))
+                value = None
         if value is not None:
             if len(str(model_reply.get("event_time")).strip()) == 10 and precision == "unknown":
                 precision = "day"
-            return TimeResult(value, "text", expression, precision, warnings)
+            steps.append("← זמן האירוע: %s, לפי קריאת המודל" % _iso(value))
+            return TimeResult(value, "text", expression, precision, warnings, steps)
+        return self._fallback(content, anchor, expression, warnings, steps)
+
+    def _fallback(self, content, anchor, expression, warnings, steps) -> TimeResult:
         clock = self._clock(content, anchor)
         if clock is not None:
-            return TimeResult(clock[0], "text_clock", clock[1], "minute", warnings)
+            steps.append('נמצאה בטקסט שעה מפורשת "%s" ← %s' % (clock[1], _iso(clock[0])))
+            return TimeResult(clock[0], "text_clock", clock[1], "minute", warnings, steps)
+        steps.append('לא נמצאה בטקסט שעה מפורשת ("בשעה HH:MM")')
         if anchor is not None:
-            return TimeResult(anchor, "insert_time", expression, "unknown", warnings)
-        return TimeResult(None, "none", expression, "unknown", warnings)
+            steps.append("← אין זמן שאפשר לסמוך עליו בדיווח, ולכן נלקח זמן הקליטה %s" % _iso(anchor))
+            return TimeResult(anchor, "insert_time", expression, "unknown", warnings, steps)
+        steps.append("← אין זמן בדיווח ואין זמן קליטה, ולכן אין זמן אירוע")
+        return TimeResult(None, "none", expression, "unknown", warnings, steps)
+
+    @staticmethod
+    def _model_step(reply: dict, expression, precision) -> str:
+        raw = _text(reply.get("event_time"))
+        if raw is None:
+            return "המודל לא מצא בדיווח זמן אירוע"
+        said = "המודל קרא את הזמן %s" % raw
+        if expression:
+            said += ' מתוך "%s"' % expression
+        return said + " (דיוק: %s)" % _PRECISION_HE.get(precision, precision)
 
     def _parse(self, raw, warnings: List[str]) -> Optional[datetime]:
         text = _text(raw)
@@ -103,6 +136,10 @@ class TimeResolver:
                 value -= timedelta(days=1)
             return value, match.group(0).strip()
         return None
+
+
+def _iso(value: Optional[datetime]) -> Optional[str]:
+    return value.isoformat(timespec="minutes") if value else None
 
 
 def _text(value) -> Optional[str]:

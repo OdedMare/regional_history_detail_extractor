@@ -108,3 +108,15 @@ def test_committed_openapi_is_current():
 
     committed = json.loads(Path(__file__).parent.parent.joinpath("docs/openapi.json").read_text("utf-8"))
     assert committed == create_app().openapi()
+
+
+def test_extract_with_trace():
+    client, _ = _client()
+    with client:
+        body = client.post("/extract", json={
+            "content": "נ.צ 714103/594828", "insert_time": "2025-01-23T15:03", "trace": True}).json()
+    assert body["trace"]["coordinate_steps"][0]["kept"] is True
+    assert body["trace"]["time_steps"]
+    with client:
+        plain = client.post("/extract", json={"content": "נ.צ 714103/594828"}).json()
+    assert plain.get("trace") is None

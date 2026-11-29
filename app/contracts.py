@@ -31,6 +31,8 @@ class ExtractRequest(BaseModel):
                     "(\"אמש\", \"לפני כשעה\") is resolved against. Naive local time "
                     "in RHX_TIMEZONE; an offset is converted. Defaults to now.",
     )
+    trace: bool = Field(False, description="Also return `trace`: the prompt, the model "
+                                           "call and every decision step (for the UI).")
 
 
 class ReportRequest(BaseModel):
@@ -98,7 +100,56 @@ class ExtractionOut(BaseModel):
     event_time: Optional[str] = Field(description="Same as time.value; written to event_time.")
     time: TimeOut
     location: LocationOut
+    reasoning: Optional[str] = Field(
+        None, description="The model's own short explanation, in Hebrew, of how it "
+                          "read the time and the place.")
     warnings: List[str] = Field(description="Everything rejected or doubtful, in English.")
+
+
+class ReadingOut(BaseModel):
+    order: Literal["as_written", "swapped"] = Field(description="Which number was read as easting.")
+    grid: Grid
+    lat: float
+    lon: float
+    easting: Optional[int] = None
+    northing: Optional[int] = None
+    in_region: bool = Field(description="Only readings inside the region can be chosen.")
+
+
+class CoordinateStepOut(BaseModel):
+    source: Literal["text", "model"] = Field(description="Found by scanning the text, or "
+                                                         "returned by the model.")
+    raw: str
+    kept: bool
+    note: str = Field(description="Why it was kept or dropped, in Hebrew.")
+    readings: List[ReadingOut] = Field(description="Every grid reading tried, in region or not.")
+
+
+class ModelCallOut(BaseModel):
+    model: str
+    rung: str = Field(description="The output mode the server accepted: json_schema, "
+                                  "json_object, plain or merged.")
+    attempts: int = Field(description="2 when the first reply was not valid JSON.")
+    seconds: float
+    prompt_tokens: int
+    completion_tokens: int
+    reasoning_content: Optional[str] = Field(
+        None, description="The model's internal thinking, when the server returns it "
+                          "(reasoning models on vLLM/Ollama).")
+    reply: dict = Field(description="The model's JSON reply, before any check.")
+
+
+class TraceOut(BaseModel):
+    anchor: str = Field(description="The insert_time line the model was given.")
+    system_prompt: str
+    user_turn: str
+    model: ModelCallOut
+    time_steps: List[str] = Field(description="How the time was decided, in Hebrew, in order.")
+    coordinate_steps: List[CoordinateStepOut]
+
+
+class ExtractTextOut(ExtractionOut):
+    trace: Optional[TraceOut] = Field(None, description="Only when the request asked for it.")
 
 
 class ReportOut(ExtractionOut):

@@ -21,9 +21,10 @@ class ReportService:
         self._extractor = extractor
         self._concurrency = max(1, concurrency)
 
-    def extract_text(self, content: str, insert_time: Optional[datetime]) -> dict:
+    def extract_text(self, content: str, insert_time: Optional[datetime],
+                     trace: bool = False) -> dict:
         """Free text, nothing read or written."""
-        return self._extractor.extract(content, insert_time)
+        return self._extractor.extract(content, insert_time, trace)
 
     def extract_report(self, report_id: int, dry_run: bool = False,
                        overwrite: bool = False) -> dict:

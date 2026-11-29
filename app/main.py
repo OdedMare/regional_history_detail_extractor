@@ -27,7 +27,7 @@ from app.bl.report_service import ReportService
 from app.bl.time_resolver import TimeResolver
 from app.config import Settings, get_settings
 from app.contracts import (
-    BatchOut, BatchRequest, ErrorOut, ExtractionOut, ExtractRequest, HealthOut,
+    BatchOut, BatchRequest, ErrorOut, ExtractRequest, ExtractTextOut, HealthOut,
     ReportOut, ReportRequest,
 )
 from app.dal.database import Database
@@ -114,17 +114,18 @@ def _routes(app: FastAPI) -> None:
         return {"database": database, "model": c.settings.llm_model,
                 "model_url": c.settings.llm_base_url}
 
-    @app.post("/extract", response_model=ExtractionOut, tags=["extract"],
+    @app.post("/extract", response_model=ExtractTextOut, tags=["extract"],
               summary="Extract from free text (no database)", responses=_MODEL_ERRORS)
     def extract(body: ExtractRequest, request: Request):
         """Runs the extraction on any text. Reads and writes nothing, so it is
-        the place to try a report or a prompt change."""
+        the place to try a report or a prompt change. With `trace: true` the
+        response also says how every value was reached (the UI uses this)."""
         c = request.app.state.container
         zone = ZoneInfo(c.settings.timezone)
         anchor = body.insert_time or datetime.now(zone).replace(second=0, microsecond=0)
         if anchor.tzinfo is not None:
             anchor = anchor.astimezone(zone).replace(tzinfo=None)
-        return c.service.extract_text(body.content, anchor)
+        return c.service.extract_text(body.content, anchor, body.trace)
 
     @app.post("/reports/{report_id}/extract", response_model=ReportOut, tags=["extract"],
               summary="Extract one row and write it back",

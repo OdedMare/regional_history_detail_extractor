@@ -6,6 +6,7 @@ Decides what a report says. No SQL, no HTTP, no `psycopg`.
 |---|---|
 | `extractor.py` | `DetailExtractor.extract(content, insert_time)`: one model call, then the checks below; the response schema sent to the model (`SCHEMA`) |
 | `coordinates.py` | Finding coordinates in text, deciding the grid, converting to WGS84, WKT. **No model** |
+| `coordinate_selection.py` | `select(content, model_coordinates)`: the text scan plus the model's list, checked; returns coordinates, warnings and the trace steps |
 | `time_resolver.py` | `TimeResolver.resolve`: accept the model's time or fall back (`text` → `text_clock` → `insert_time` → `none`) |
 | `report_service.py` | One row / a batch: extract, write back through the repository, collect per-row errors |
 | `prompts/extract.md` | The system prompt |
@@ -31,3 +32,6 @@ Decides what a report says. No SQL, no HTTP, no `psycopg`.
   `{"id", "error"}`; it must never abort the batch or write the row.
 - Result dicts are the response shape: keep them in step with
   `app/contracts.py` (FastAPI validates every response against it).
+- **Trace steps are written where the decision is made** (`TimeResolver`,
+  `coordinate_selection`), never reconstructed afterwards, so the trace
+  cannot disagree with the result. A new decision gets a step.

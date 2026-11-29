@@ -10,6 +10,13 @@ You return exactly one JSON object and nothing else.
   throwing), א.נ.א.נ (no casualties, no damage), נמ"ח, ר"י (Israeli vehicle),
   ציר 'X' (a named road), נ.צ / נ"צ (grid coordinate), סמוך ל (near).
 
+## reasoning (write it first)
+
+Before the other fields, in 2–4 short Hebrew sentences: which words in the
+report gave the time and how you resolved them against `insert_time`; which
+coordinates and place words you found. Plain sentences, no lists. Example:
+`"כתוב 'בשעה 20:30' והדיווח נקלט ב-21:00 באותו יום, לכן 20:30 היום. יש נ\"צ אחד, 714103/594828. המקום: סמוך ליצהר."`
+
 ## event_time
 
 The time the EVENT happened, not when it was reported, as a local
@@ -63,7 +70,8 @@ nothing more specific is written. Null if no place is mentioned.
 ## Output
 
 ```json
-{"event_time": "2025-01-23T20:30", "time_expression": "בשעה 20:30",
+{"reasoning": "כתוב 'בשעה 20:30' והדיווח נקלט ב-21:00 באותו יום, לכן 20:30 היום. יש נ\"צ אחד. המקום: סמוך לקדומים.",
+ "event_time": "2025-01-23T20:30", "time_expression": "בשעה 20:30",
  "precision": "minute", "coordinates": ["714103/594828"],
  "location_text": "סמוך לקדומים"}
 ```

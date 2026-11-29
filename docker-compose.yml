@@ -1,0 +1,17 @@
+# The service and its UI. The database and the model are external: set them
+# in .env (RHX_DATABASE_*, RHX_LLM_*). From inside a container, a database or
+# model on the host is host.docker.internal.
+services:
+  api:
+    build: .
+    env_file: .env
+    ports: ["8000:8000"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+
+  ui:
+    build:
+      context: ui
+      args:
+        BACKEND_URL: http://api:8000
+    ports: ["3000:3000"]
+    depends_on: [api]

@@ -66,3 +66,13 @@ def test_digits_in():
     c = _one("714103/594828")
     assert digits_in("נ.צ 714103 , 594828", c)
     assert not digits_in("נ.צ 714103", c)
+
+
+def test_explain_lists_every_reading():
+    from app.bl.coordinates import explain
+
+    readings = explain("714103/594828")
+    assert [(r["order"], r["grid"], r["in_region"]) for r in readings] == [
+        ("as_written", "UTM36N_SHORT", True), ("swapped", "UTM36N_SHORT", False)]
+    assert explain("32.4700, 35.2781")[0]["in_region"] is True
+    assert explain("hello") == []

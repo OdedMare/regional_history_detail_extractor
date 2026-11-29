@@ -17,6 +17,7 @@ FastAPI. The one addition is `pyproj`, for grid → WGS84 conversion.
 
 - [What it does](#what-it-does)
 - [Quick start](#quick-start)
+- [The UI](#the-ui)
 - [Configuration](#configuration)
 - [API](#api)
 - [How extraction works](#how-extraction-works)
@@ -116,6 +117,60 @@ docker run --rm --env-file .env -p 8000:8000 regional-history-extractor
 
 From inside a container, a model or database on the host is
 `host.docker.internal`, not `localhost`.
+
+---
+
+## The UI
+
+`ui/` is a small web page for one report at a time: paste a report and see
+the extraction and how it was reached. It is Next.js + React + TypeScript +
+plain CSS, the same stack and tokens as PakashAgent's frontend, but a
+single page. It calls `POST /extract` with `trace: true`, so it **never
+writes to the table**.
+
+```bash
+cd ui
+npm install
+npm run dev            # http://localhost:3000, proxies /api/* to the service on :8000
+# another service address:
+BACKEND_URL=http://10.0.0.5:8000 npm run dev
+```
+
+What it shows:
+
+- **The input.** A report, or a whole line pasted from a WhatsApp export
+  (`23.1.2025, 15:03 - sender: …`). The insert time and sender are read from
+  the line and the prefix is removed. Ctrl+Enter runs it; "דוגמה" fills a
+  sample.
+- **מתי / איפה.** The event time with its weekday, where it came from and
+  how exact it is; the place, each coordinate with its grid and lat/lon (with
+  copy buttons), and the WKT.
+- **The report, marked.** The words the time, the coordinates and the place
+  were read from, highlighted.
+- **מה נזרק.** The warnings.
+- **תהליך המחשבה.**
+  1. The anchor.
+  2. What the model understood: its own explanation, its internal thinking
+     if the server returns it, the raw reply before any check, the model,
+     the output mode, tokens and seconds.
+  3. The time checks, each marked ✓ / ✗ / ←.
+  4. Every coordinate: found by the scan or by the model, kept or dropped
+     and why, and a table of every grid reading tried, with the chosen one
+     marked.
+  5. The exact prompt.
+- **The JSON** the service returns, as it would be stored.
+
+Light and dark follow the system and can be toggled. The dot in the header
+is the service's `/health`: green means the service and database are up,
+amber means the database is down, red means the service is unreachable.
+
+Production: `cd ui && npm run build && npm start`, or the `ui` service in
+[`docker-compose.yml`](docker-compose.yml). `BACKEND_URL` is baked in at
+build time (Next serializes the proxy into the build), as in PakashAgent.
+
+```bash
+docker compose up --build          # api on :8000, ui on :3000
+```
 
 ---
 
@@ -338,6 +393,7 @@ app/
   bl/                     decisions, no SQL, no HTTP
     extractor.py          one report → result (model + checks)
     coordinates.py        grid detection and conversion, no model
+    coordinate_selection.py  text scan + model's coordinates, checked, with steps
     time_resolver.py      checks the model's time, fallbacks
     report_service.py     one row / a batch, with write-back
     prompts/extract.md    the prompt
@@ -346,6 +402,7 @@ app/
     reports_repository.py the only SQL; migrate()
     llm/                  the OpenAI-compatible JSON client
 tests/                    pytest; fakes.py holds the fake model
+ui/                       the web page (Next.js, TypeScript); see ui/CLAUDE.md
 docs/
   API.md                  the API reference
   DECISIONS.md            why things are the way they are

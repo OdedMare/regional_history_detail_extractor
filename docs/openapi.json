@@ -34,7 +34,7 @@
           "extract"
         ],
         "summary": "Extract from free text (no database)",
-        "description": "Runs the extraction on any text. Reads and writes nothing, so it is\nthe place to try a report or a prompt change.",
+        "description": "Runs the extraction on any text. Reads and writes nothing, so it is\nthe place to try a report or a prompt change. With `trace: true` the\nresponse also says how every value was reached (the UI uses this).",
         "operationId": "extract_extract_post",
         "requestBody": {
           "content": {
@@ -52,7 +52,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ExtractionOut"
+                  "$ref": "#/components/schemas/ExtractTextOut"
                 }
               }
             }
@@ -395,6 +395,49 @@
         ],
         "title": "CoordinateOut"
       },
+      "CoordinateStepOut": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "text",
+              "model"
+            ],
+            "title": "Source",
+            "description": "Found by scanning the text, or returned by the model."
+          },
+          "raw": {
+            "type": "string",
+            "title": "Raw"
+          },
+          "kept": {
+            "type": "boolean",
+            "title": "Kept"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "description": "Why it was kept or dropped, in Hebrew."
+          },
+          "readings": {
+            "items": {
+              "$ref": "#/components/schemas/ReadingOut"
+            },
+            "type": "array",
+            "title": "Readings",
+            "description": "Every grid reading tried, in region or not."
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "raw",
+          "kept",
+          "note",
+          "readings"
+        ],
+        "title": "CoordinateStepOut"
+      },
       "ErrorOut": {
         "properties": {
           "detail": {
@@ -429,6 +472,12 @@
             ],
             "title": "Insert Time",
             "description": "When the report was written: the anchor every relative time (\"אמש\", \"לפני כשעה\") is resolved against. Naive local time in RHX_TIMEZONE; an offset is converted. Defaults to now."
+          },
+          "trace": {
+            "type": "boolean",
+            "title": "Trace",
+            "description": "Also return `trace`: the prompt, the model call and every decision step (for the UI).",
+            "default": false
           }
         },
         "type": "object",
@@ -443,7 +492,7 @@
           }
         ]
       },
-      "ExtractionOut": {
+      "ExtractTextOut": {
         "properties": {
           "content": {
             "type": "string",
@@ -479,6 +528,18 @@
           "location": {
             "$ref": "#/components/schemas/LocationOut"
           },
+          "reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning",
+            "description": "The model's own short explanation, in Hebrew, of how it read the time and the place."
+          },
           "warnings": {
             "items": {
               "type": "string"
@@ -486,6 +547,17 @@
             "type": "array",
             "title": "Warnings",
             "description": "Everything rejected or doubtful, in English."
+          },
+          "trace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TraceOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only when the request asked for it."
           }
         },
         "type": "object",
@@ -497,7 +569,7 @@
           "location",
           "warnings"
         ],
-        "title": "ExtractionOut"
+        "title": "ExtractTextOut"
       },
       "HTTPValidationError": {
         "properties": {
@@ -581,6 +653,132 @@
         ],
         "title": "LocationOut"
       },
+      "ModelCallOut": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "rung": {
+            "type": "string",
+            "title": "Rung",
+            "description": "The output mode the server accepted: json_schema, json_object, plain or merged."
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts",
+            "description": "2 when the first reply was not valid JSON."
+          },
+          "seconds": {
+            "type": "number",
+            "title": "Seconds"
+          },
+          "prompt_tokens": {
+            "type": "integer",
+            "title": "Prompt Tokens"
+          },
+          "completion_tokens": {
+            "type": "integer",
+            "title": "Completion Tokens"
+          },
+          "reasoning_content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Content",
+            "description": "The model's internal thinking, when the server returns it (reasoning models on vLLM/Ollama)."
+          },
+          "reply": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Reply",
+            "description": "The model's JSON reply, before any check."
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "rung",
+          "attempts",
+          "seconds",
+          "prompt_tokens",
+          "completion_tokens",
+          "reply"
+        ],
+        "title": "ModelCallOut"
+      },
+      "ReadingOut": {
+        "properties": {
+          "order": {
+            "type": "string",
+            "enum": [
+              "as_written",
+              "swapped"
+            ],
+            "title": "Order",
+            "description": "Which number was read as easting."
+          },
+          "grid": {
+            "type": "string",
+            "enum": [
+              "UTM36N",
+              "UTM36N_SHORT",
+              "ITM",
+              "WGS84"
+            ],
+            "title": "Grid"
+          },
+          "lat": {
+            "type": "number",
+            "title": "Lat"
+          },
+          "lon": {
+            "type": "number",
+            "title": "Lon"
+          },
+          "easting": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Easting"
+          },
+          "northing": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Northing"
+          },
+          "in_region": {
+            "type": "boolean",
+            "title": "In Region",
+            "description": "Only readings inside the region can be chosen."
+          }
+        },
+        "type": "object",
+        "required": [
+          "order",
+          "grid",
+          "lat",
+          "lon",
+          "in_region"
+        ],
+        "title": "ReadingOut"
+      },
       "ReportErrorOut": {
         "properties": {
           "id": {
@@ -635,6 +833,18 @@
           },
           "location": {
             "$ref": "#/components/schemas/LocationOut"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning",
+            "description": "The model's own short explanation, in Hebrew, of how it read the time and the place."
           },
           "warnings": {
             "items": {
@@ -777,6 +987,51 @@
           "precision"
         ],
         "title": "TimeOut"
+      },
+      "TraceOut": {
+        "properties": {
+          "anchor": {
+            "type": "string",
+            "title": "Anchor",
+            "description": "The insert_time line the model was given."
+          },
+          "system_prompt": {
+            "type": "string",
+            "title": "System Prompt"
+          },
+          "user_turn": {
+            "type": "string",
+            "title": "User Turn"
+          },
+          "model": {
+            "$ref": "#/components/schemas/ModelCallOut"
+          },
+          "time_steps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Time Steps",
+            "description": "How the time was decided, in Hebrew, in order."
+          },
+          "coordinate_steps": {
+            "items": {
+              "$ref": "#/components/schemas/CoordinateStepOut"
+            },
+            "type": "array",
+            "title": "Coordinate Steps"
+          }
+        },
+        "type": "object",
+        "required": [
+          "anchor",
+          "system_prompt",
+          "user_turn",
+          "model",
+          "time_steps",
+          "coordinate_steps"
+        ],
+        "title": "TraceOut"
       },
       "ValidationError": {
         "properties": {

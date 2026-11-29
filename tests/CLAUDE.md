@@ -12,6 +12,7 @@ RHX_TEST_DATABASE_URL=postgresql://postgres@localhost:5432/postgres python -m py
 | `test_extractor.py` | Model reply + checks: invented coordinates dropped, missed ones found | — |
 | `test_llm_client.py` | Ladder step-down and memory, parse retry, overflow, URL normalising | — |
 | `test_api.py` | Routes, status codes, dry_run, batch failures, `docs/openapi.json` freshness | — |
+| `ui/tests/*.test.mjs` | The UI's pure logic: WhatsApp line parsing, highlighting, labels (`cd ui && npm test`, Node 22+ strips the types) | Node 22+ |
 | `test_postgres.py` | `migrate` (idempotent, numbers rows), `pending`, `save` rules, SRID | PostgreSQL + PostGIS; skipped without `RHX_TEST_DATABASE_URL` |
 
 ## Rules

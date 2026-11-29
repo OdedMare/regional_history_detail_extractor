@@ -99,3 +99,32 @@ servers.
 
 *Why:* the user's choice. Free text, one row and a batch are all routes,
 so the same core serves a UI, a script or a scheduler.
+
+## R13 — The model explains itself first
+
+The reply's first field is `reasoning`: 2–4 Hebrew sentences on which words
+gave the time and the place. It is stored with the result.
+
+*Why:* a model that writes its reasoning before its answer answers better,
+and a person checking a doubtful row can see what the model thought without
+re-running it.
+
+## R14 — The trace is for people, and never stored
+
+`POST /extract` with `trace: true` returns the prompt, the model call and
+every decision step. `/reports/{id}/extract` and `/batch` do not, and
+nothing of it is written to the table.
+
+*Why:* the trace is several kilobytes per report, including the whole
+prompt; stored for every row, it would dwarf the data. It exists to
+understand one report, which is the UI's job.
+
+## R15 — The UI is PakashAgent's stack, one page
+
+Next.js + React + TypeScript + plain CSS with PakashAgent's tokens; `/api/*`
+proxied to the service. One page, no router, no state library, no external
+fonts.
+
+*Why:* the user's choice, and one stack across the team's tools. Simple
+because it does one thing: one report in, its extraction and reasoning out.
+No external fonts or CDNs, so it works on a closed network.

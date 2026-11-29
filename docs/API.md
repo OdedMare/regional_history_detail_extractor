@@ -84,6 +84,7 @@ table, so use it to try a report, a model, or a prompt change.
 |---|---|---|---|
 | `content` | string | yes | The report text |
 | `insert_time` | datetime | no | The anchor for relative times. Default: now, in `RHX_TIMEZONE` |
+| `trace` | bool | no | Also return [`trace`](#trace-post-extract-only): how every value was reached. The UI sends `true` |
 
 ```bash
 curl -s localhost:8000/extract -H 'content-type: application/json' -d '{
@@ -115,9 +116,12 @@ curl -s localhost:8000/extract -H 'content-type: application/json' -d '{
     "geo_wkt": "POINT(35.2781560 32.4700770)",
     "location_text": "סמוך ליצהר"
   },
+  "reasoning": "כתוב 'בשעה 20:30' והדיווח נקלט ב-21:00 באותו יום, לכן 20:30 היום. יש נ\"צ אחד. המקום: סמוך ליצהר.",
   "warnings": []
 }
 ```
+
+With `"trace": true` the response also has a [`trace`](#trace-post-extract-only) object.
 
 ---
 
@@ -235,6 +239,7 @@ A failure entry:
 | `event_time` | string \| null | The event time: `time.value`, repeated at the top level for convenience |
 | `time` | object | [Below](#time) |
 | `location` | object | [Below](#location) |
+| `reasoning` | string \| null | The model's own 2–4 sentence explanation, in Hebrew, of how it read the time and the place. Written first in its reply, so it reasons before it answers. Stored with the rest |
 | `warnings` | string[] | Everything rejected or doubted, including the warnings of `time` and of each coordinate |
 
 ### `time`
@@ -306,6 +311,35 @@ The model also lists the coordinates it sees. Each one it returns is
 parsed by the same code and kept **only if its digits appear in the
 report**. Otherwise it is dropped with the warning
 `model coordinate '…' is not in the report; dropped`.
+
+### `trace` (`POST /extract` only)
+
+How the result was reached. It is returned only when asked for and never
+stored. The UI renders it as "תהליך המחשבה". The step texts are Hebrew
+and meant for people; do not parse them.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `anchor` | string | The `insert_time` line the model was given, with the weekday |
+| `system_prompt`, `user_turn` | string | Exactly what was sent to the model |
+| `model.model` | string | The model id |
+| `model.rung` | string | The output mode the server accepted: `json_schema`, `json_object`, `plain`, `merged` |
+| `model.attempts` | int | `2` when the first reply was not valid JSON |
+| `model.seconds`, `model.prompt_tokens`, `model.completion_tokens` | number | The call's cost |
+| `model.reasoning_content` | string \| null | The model's internal thinking, when the server returns it (reasoning models: vLLM `reasoning_content`, Ollama `reasoning`) |
+| `model.reply` | object | The model's JSON reply, **before** any check |
+| `time_steps` | string[] | The time decision in order. A step starting `✓` passed a check, `✗` was rejected, `←` is the conclusion |
+| `coordinate_steps` | array | One per coordinate looked at (below) |
+
+Each coordinate step:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `source` | `"text"` \| `"model"` | Found by scanning the text, or returned by the model |
+| `raw` | string | As written / as returned |
+| `kept` | bool | Whether it is in the result |
+| `note` | string | Why, in Hebrew: the grid it was read as; "already found by the scan"; "the digits are not in the report, the model invented them" |
+| `readings` | array | Every grid reading tried, in both orders: `order` (`as_written`/`swapped`), `grid`, `lat`, `lon`, `easting`, `northing`, `in_region`. The first in-region reading is the one chosen. Empty for a model step that only confirms a coordinate the scan already found |
 
 ---
 

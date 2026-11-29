@@ -129,7 +129,38 @@ def _grid(first: str, second: str, raw: str) -> Optional[Coordinate]:
     return chosen
 
 
+def explain(raw: str) -> List[dict]:
+    """Every reading tried for one written coordinate, in region or not --
+    the trace behind the choice `find_coordinates` made."""
+    match = _GRID_PAIR.search(raw) or _SPACED_PAIR.search(raw)
+    readings = []
+    if match:
+        a, b = match.group(1), match.group(2)
+        for order, (e_text, n_text) in (("as_written", (a, b)), ("swapped", (b, a))):
+            for coordinate, in_region in _grid_candidates(e_text, n_text, raw):
+                readings.append(_reading(order, coordinate, in_region))
+        return readings
+    match = _DECIMAL_PAIR.search(raw)
+    if match:
+        a, b = float(match.group(1)), float(match.group(2))
+        for order, (lat, lon) in (("as_written", (a, b)), ("swapped", (b, a))):
+            readings.append(_reading(order, Coordinate(raw, "WGS84", lat, lon), _in_region(lat, lon)))
+    return readings
+
+
+def _reading(order: str, coordinate: Coordinate, in_region: bool) -> dict:
+    return {"order": order, "grid": coordinate.grid, "lat": round(coordinate.lat, 6),
+            "lon": round(coordinate.lon, 6), "easting": coordinate.easting,
+            "northing": coordinate.northing, "in_region": in_region}
+
+
 def _grid_readings(e_text: str, n_text: str, raw: str) -> List[Coordinate]:
+    return [c for c, in_region in _grid_candidates(e_text, n_text, raw) if in_region]
+
+
+def _grid_candidates(e_text: str, n_text: str, raw: str) -> List[Tuple[Coordinate, bool]]:
+    """Every grid these digits fit by their ranges, each with whether it
+    lands inside the region."""
     easting, northing = int(e_text), int(n_text)
     candidates = []
     if len(e_text) == 6 and 550_000 <= easting <= 850_000:
@@ -143,8 +174,8 @@ def _grid_readings(e_text: str, n_text: str, raw: str) -> List[Coordinate]:
     readings = []
     for grid, epsg, full_northing in candidates:
         lon, lat = _to_wgs84(epsg).transform(easting, full_northing)
-        if _in_region(lat, lon):
-            readings.append(Coordinate(raw.strip(), grid, lat, lon, easting, full_northing))
+        readings.append((Coordinate(raw.strip(), grid, lat, lon, easting, full_northing),
+                         _in_region(lat, lon)))
     return readings
 
 

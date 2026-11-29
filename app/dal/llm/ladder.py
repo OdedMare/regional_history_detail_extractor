@@ -42,8 +42,11 @@ def attempts(messages, schema: Optional[dict], reasoning_effort: str = "",
     return [dict(kwargs, **extras) for kwargs in rungs] if extras else rungs
 
 
-def complete(client, model: str, rungs: List[dict], first_rung: int = 0) -> Tuple[str, dict, int]:
-    """`(content, usage, rung)` from the first rung the server accepts."""
+def complete(client, model: str, rungs: List[dict],
+             first_rung: int = 0) -> Tuple[str, dict, int, Optional[str]]:
+    """`(content, usage, rung, reasoning)` from the first rung the server
+    accepts. `reasoning` is the model's own thinking when the server returns
+    it (vLLM `reasoning_content`, Ollama `reasoning`), else None."""
     last = None
     first_rung = min(max(first_rung, 0), len(rungs) - 1)
     for rung, kwargs in enumerate(rungs[first_rung:], first_rung):
@@ -60,7 +63,7 @@ def complete(client, model: str, rungs: List[dict], first_rung: int = 0) -> Tupl
             _log.warning("model call failed: %s", exc)
             raise ModelError("שגיאת מודל: %s" % exc) from exc
         content, usage = response_data(response)
-        return content, usage, rung
+        return content, usage, rung, reasoning_of(response)
     raise ModelError("שגיאת מודל: %s" % last)
 
 
@@ -74,6 +77,24 @@ def response_data(response):
         "completion_tokens": getattr(usage, "completion_tokens", 0) or 0,
         "total_tokens": getattr(usage, "total_tokens", 0) or 0,
     }
+
+
+def reasoning_of(response) -> Optional[str]:
+    message = response.choices[0].message
+    for name in ("reasoning_content", "reasoning"):
+        value = getattr(message, name, None)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def rung_name(kwargs: dict) -> str:
+    """json_schema / json_object / plain / merged -- for the trace."""
+    response_format = kwargs.get("response_format")
+    if response_format:
+        return response_format["type"]
+    messages = kwargs.get("messages") or []
+    return "plain" if messages and messages[0]["role"] == "system" else "merged"
 
 
 def merge_system_into_user(messages):

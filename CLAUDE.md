@@ -18,6 +18,8 @@ python -m pytest -q                                   # no services needed
 RHX_TEST_DATABASE_URL=postgresql://... python -m pytest -q tests/test_postgres.py   # PostGIS
 python -m app.export_openapi                          # after any route/contract change
 uvicorn app.main:app --reload
+cd ui && npm install && npm run dev                   # the UI on :3000
+cd ui && npm test && npm run typecheck && npm run lint
 ```
 
 Python 3.11+. Settings: `app/config.py`, `RHX_` prefix, `OPENAI_API_KEY` unprefixed.
@@ -38,6 +40,7 @@ Business logic in `app/bl/` (no SQL, no HTTP); data access in `app/dal/`
 | `app/bl/` | Extraction. See [app/bl/CLAUDE.md](app/bl/CLAUDE.md) |
 | `app/dal/` | Postgres and the model. See [app/dal/CLAUDE.md](app/dal/CLAUDE.md) |
 | `tests/` | See [tests/CLAUDE.md](tests/CLAUDE.md) |
+| `ui/` | The web page (Next.js, TypeScript). See [ui/CLAUDE.md](ui/CLAUDE.md) |
 
 Request flow: route → `ReportService` → `DetailExtractor` (model call,
 then `TimeResolver` and `coordinates`) → `ReportsRepository.save`.
@@ -60,6 +63,11 @@ then `TimeResolver` and `coordinates`) → `ReportsRepository.save`.
 - **`docs/openapi.json` is generated**, never edited by hand; a test fails
   while it is stale. `docs/API.md` is hand-written: update it with any
   change to a route, a field, a status code or the write-back.
+- **`trace` is never stored** (R14) and only `/extract` returns it. Its step
+  texts are Hebrew, for people; `ui/` renders them and parses nothing but
+  the leading ✓ / ✗ / ←.
+- **A contract change touches four places**: `app/contracts.py`,
+  `docs/openapi.json` (regenerate), `docs/API.md`, `ui/src/types.ts`.
 - **Times are naive local times** in `RHX_TIMEZONE`, as the table stores them.
 
 ## Size rules
