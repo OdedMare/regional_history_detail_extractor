@@ -1,6 +1,9 @@
 // Mirrors app/contracts.py. When a field changes there, change it here.
 
-export type Grid = "UTM36N" | "UTM36N_SHORT" | "ITM" | "WGS84";
+/** UTM<zone>N, UTM<zone>N_SHORT, ITM or WGS84 (app/contracts.py). */
+export type Grid = string;
+/** core: Israel, Judea and Samaria, Gaza. extended: Lebanon, Syria, Jordan, Egypt. */
+export type Area = "core" | "extended";
 export type TimeSource = "text" | "text_clock" | "insert_time" | "none";
 export type Precision = "minute" | "hour" | "part_of_day" | "day" | "unknown";
 
@@ -11,6 +14,7 @@ export interface Coordinate {
   lon: number;
   easting: number | null;
   northing: number | null;
+  area: Area;
   warnings: string[];
 }
 
@@ -21,7 +25,9 @@ export interface Reading {
   lon: number;
   easting: number | null;
   northing: number | null;
+  area: Area | null;
   in_region: boolean;
+  chosen?: boolean;
 }
 
 export interface CoordinateStep {

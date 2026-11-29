@@ -20,7 +20,9 @@ export function MarkedReport({ result }: { result: Extraction }) {
       </div>
       <p className="report-text">
         {pieces.map((p, i) => p.kind
-          ? <mark key={i} className={`mark-${p.kind}`}>{p.text}</mark>
+          // A coordinate is Latin digits and marks: isolated left-to-right so
+          // 33°16'48"N does not get reordered inside the Hebrew sentence.
+          ? <mark key={i} className={`mark-${p.kind}`} dir={p.kind === "coordinate" ? "ltr" : undefined}>{p.text}</mark>
           : <span key={i}>{p.text}</span>)}
       </p>
     </div>

@@ -68,7 +68,7 @@ flowchart LR
     E -->|prompt + anchor| M[LLM<br/>OpenAI-compatible]
     M -->|event_time, coordinates,<br/>location_text| E
     E --> TR[TimeResolver<br/>window check, fallbacks]
-    E --> C[coordinates.py<br/>regex + pyproj]
+    E --> C[coordinates/ + model_coordinates.py<br/>check, convert, choose]
     TR --> R[JSON result]
     C --> R
     R -->|event_time, geo,<br/>extraction, extracted_at| T
@@ -268,30 +268,59 @@ The model resolves every kind of expression against the report's
 
 ### Coordinates
 
-`app/bl/coordinates.py` scans the text itself, **whether or not the model
-found anything**, and identifies the grid from the digits. The easting
-ranges of the grids do not overlap, so the grid is never ambiguous:
+Reports come from **Israel, Judea and Samaria, Gaza, Lebanon, Syria,
+Jordan and Egypt**. Coordinates are found two ways, and code checks and
+converts both:
 
-| Written | Grid | Example → place |
+1. **The model reads any notation** (the prompt's "coordinates" section).
+   For each coordinate it returns its parts, not a result: the exact text
+   (`raw`), the system (`utm` / `itm` / `grid` / `geo`), the zone if one is
+   written, and which digits are the easting and the northing (or the
+   latitude and the longitude). `app/bl/model_coordinates.py` then:
+   - keeps it only if `raw` is in the report and every digit the model
+     used is in `raw`. The model may split a notation, never complete,
+     convert or invent digits; a "helpfully" completed `3594828` for a
+     written `594828` is dropped;
+   - converts it itself (pyproj; degrees/minutes/seconds by arithmetic);
+   - tries the model's reading first, then the other order and the other
+     grids, so a wrong `system` or zone from the model is corrected rather
+     than trusted.
+2. **A regex scan** (`app/bl/coordinates/scan.py`) finds the usual shapes on
+   every report whether or not the model did, so a coordinate the model
+   misses is not lost.
+
+| Written | Read as | Example → place |
 |---|---|---|
-| 6 / 7 digits | UTM 36N (EPSG:32636) | `702818/3500548` → Hebron |
-| 6 / 6, easting 550k–850k | UTM 36N, northing's leading `3` dropped (the common short form) | `714103/594828` → Jenin |
-| 6 / 6, easting 100k–300k | Israeli TM Grid (EPSG:2039) | `219000/626000` → Jerusalem |
-| `dd.ddd, dd.ddd` | WGS84 degrees, either order | `32.4700, 35.2781` |
+| `714103/594828` (6 / 6) | Shortened UTM zone 36: the northing's leading `3` dropped. The reports' usual form | Jenin |
+| `702818/3500548` (6 / 7) | Full UTM, zone 36 (37 and 35 only if 36 lands outside every area) | Hebron |
+| `219000/626000`, `X=219000 Y=626000`, `ITM 219000/626000` | ITM (EPSG:2039) | Jerusalem |
+| `N36 714103 3594828`, `n36 0714103 3594828`, `36N 714103E 3594828N`, `UTM 36N: 714103/3594828` | UTM in the written zone | Jenin |
+| `37N 230000 3660000` | UTM zone 37 | southern Syria |
+| `32.4701, 35.2781`, `N32.4701 E35.2781`, `35.2781E 32.4701N` | WGS84 decimal degrees; letters decide which is which | Jenin |
+| `32°28'12.3"N 35°16'41.4"E`, `32°28.205'N 35°16.690'E`, `צפון 32.47 מזרח 35.28` | WGS84 degrees-minutes(-seconds) | Jenin |
 
-- Separators: `/ , \ ; - |`, or whitespace only after `נ.צ` / `נ"צ` / `נקודת ציון`.
-- Both orders (easting first or northing first) are tried; only readings
-  inside the region (lat 29.4–33.4, lon 34.2–35.95) count.
-- Phone numbers, unit/road/hill numbers, counts and dates do not match.
-- Several coordinates in one report → `MULTIPOINT`.
+Separators between two grid numbers: `/ \ , ; : | _ - – —`, or spaces only
+(after `נ"צ`, a zone, `UTM`/`ITM`/`geo`). `234500-444444` and
+`123456;123455` are read like `714103/594828`.
 
-The coordinate strings the model returns are parsed by the same code and
-kept **only if their digits are in the report**, so a hallucinated
-coordinate never reaches `geo`. The model's contribution is catching
-layouts the regex misses, such as the two numbers on separate lines.
+**Which reading wins** (`app/bl/coordinates/choice.py`). Each reading is
+placed in an *area*: `core` (Israel, Judea and Samaria, Gaza) or
+`extended` (Lebanon, Syria, Jordan, Egypt), one box per country, so a
+swapped pair landing at sea is not "in". With the wider area the grids'
+ranges overlap: `219000/626000` is Jerusalem as ITM *and* Sinai as
+shortened UTM. The order is:
 
-A report naming a place without coordinates (`סמוך לחוות גלעד`) gets
-`geo = NULL` and the place in `location_text`, ready for a gazetteer later.
+1. what the report states (a written zone, a named grid), if it lands in any area;
+2. a reading in the core;
+3. the written order before the swapped one;
+4. UTM before ITM.
+
+When another reading also lands in an area, the coordinate carries a
+warning naming it.
+
+Several coordinates in one report → `MULTIPOINT`. A report naming a place
+without coordinates (`סמוך לחוות גלעד`) gets `geo = NULL` and the place in
+`location_text`, ready for a gazetteer later.
 
 ### The model client
 
@@ -392,8 +421,9 @@ app/
   export_openapi.py       writes docs/openapi.json
   bl/                     decisions, no SQL, no HTTP
     extractor.py          one report → result (model + checks)
-    coordinates.py        grid detection and conversion, no model
-    coordinate_selection.py  text scan + model's coordinates, checked, with steps
+    coordinates/          areas, grids (pyproj), choice, regex scan. No model
+    model_coordinates.py  the model's coordinate parts, checked and converted
+    coordinate_selection.py  scan + model's coordinates together, with trace steps
     time_resolver.py      checks the model's time, fallbacks
     report_service.py     one row / a batch, with write-back
     prompts/extract.md    the prompt
@@ -438,8 +468,12 @@ Each directory has a `CLAUDE.md` with its rules.
   from coordinates written in the report.
 - **One event time per report.** A report covering several events gets the
   first event's time.
-- **MGRS** (`36R YA 12345 67890`) and degrees-minutes-seconds are not read.
-- **Region-bound.** Readings outside Israel / Judea and Samaria / Gaza are
-  discarded by design. Widen `_REGION` in `coordinates.py` if needed.
+- **MGRS** (`36R YA 12345 67890`) is not converted.
+- **Areas are boxes, not borders.** A box over-covers (Egypt's takes in
+  part of the Red Sea), so "in an area" means plausible, not verified.
+  Readings outside every box are discarded. The boxes are in
+  `app/bl/coordinates/areas.py`.
+- **A bare grid pair can be genuinely ambiguous** in the wider area; the
+  core wins and a warning names the alternative.
 - **No authentication** on the API. Run it on a closed network.
 - `/batch` is synchronous; for very large backlogs, call it in a loop.

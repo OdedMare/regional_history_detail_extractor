@@ -32,6 +32,9 @@ ITM it lands in Iraq; read as shortened UTM it lands at Jenin, which is the
 place the report names. The two eastings' ranges do not overlap, so the
 digits settle it without asking anyone.
 
+**Amended by R17:** with Egypt to Syria in scope the ranges overlap, so the
+digits alone no longer decide; R17 says what does.
+
 ## R4 — Both orders are tried; the region decides
 
 Each pair is read easting-first and northing-first, and only readings
@@ -128,3 +131,34 @@ fonts.
 *Why:* the user's choice, and one stack across the team's tools. Simple
 because it does one thing: one report in, its extraction and reasoning out.
 No external fonts or CDNs, so it works on a closed network.
+
+## R16 — The model reads the notation; code does the arithmetic
+
+The model returns each coordinate's parts (exact text, system, written
+zone, which digits are easting/northing or lat/lon), never a converted
+result. Code keeps it only if the text is in the report and every digit
+used is in that text, converts it with pyproj, and tries the model's
+reading first and every other reading after it.
+
+*Why:* notations keep arriving (`N36 …`, `36N …E …N`, `X=… Y=…`, DMS,
+Hebrew hemisphere words), and a prompt absorbs a new one with an example,
+where a regex per notation grows without end. But a model doing the
+arithmetic, or "completing" a shortened northing, would put wrong points
+on a map that look exactly like right ones. Splitting text is what models
+are good at; converting is what code is good at. The regex scan stays as
+the safety net (R2).
+
+## R17 — Reports come from six places; the core wins ties
+
+Areas: the core (Israel, Judea and Samaria, Gaza) and the neighbours
+(Lebanon, Syria, Jordan, Egypt), one box per country. A reading the
+report states (a written zone, a named grid) wins if it lands in any area;
+otherwise a core reading wins, then the written order, then UTM before
+ITM. Any other in-area reading is named in a warning.
+
+*Why:* the user's reports come from all six. One box around all of them
+would include the eastern Mediterranean, where swapped pairs land. Most
+reports are from the core, so a tie goes there, but a zone the report
+writes (`37N`) is the report's own statement and beats a guess. The
+warning keeps a genuinely ambiguous pair visible instead of silently
+resolved.

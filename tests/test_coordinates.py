@@ -41,6 +41,7 @@ def test_whitespace_pair_only_after_a_marker():
 def test_itm():
     c = _one("ITM 219000/626000")
     assert c.grid == "ITM" and 31.6 < c.lat < 31.8 and 35.1 < c.lon < 35.3
+    assert c.area == "core"
 
 
 def test_decimal_degrees_either_order():
@@ -53,8 +54,46 @@ def test_not_coordinates():
     assert find_coordinates(text) == []
 
 
-def test_outside_the_region_is_ignored():
-    assert find_coordinates("999999/999999") == []
+def test_outside_every_area_is_ignored():
+    # Shortened UTM lands in Saudi Arabia; no other reading fits.
+    assert find_coordinates("999999/100000") == []
+
+
+def test_more_separators():
+    for text in ("714103;594828", "714103-594828", "714103 – 594828", "714103:594828", "714103_594828"):
+        assert _one(text).key() == _one("714103/594828").key(), text
+
+
+def test_written_zone_is_used():
+    assert _one("N36 714103 3594828").grid == "UTM36N"
+    assert _one("n36 0714103 3594828").grid == "UTM36N"
+    assert _one("UTM 36N: 714103/3594828").area == "core"
+    syria = _one("נ.צ 37N 300000 3700000")
+    assert syria.grid == "UTM37N" and syria.area == "extended"
+    assert abs(syria.lat - 33.42) < 0.01 and abs(syria.lon - 36.85) < 0.01
+
+
+def test_a_unit_number_is_not_a_zone():
+    assert _one("גדוד 92 714103/594828").grid == "UTM36N_SHORT"
+
+
+def test_neighbouring_countries():
+    damascus = _one("33.5138, 36.2765")
+    assert damascus.area == "extended"
+    beirut = _one("33.8938, 35.5018")
+    assert beirut.area == "extended"
+
+
+def test_core_wins_and_the_other_reading_is_named():
+    jerusalem = _one("219000/626000")
+    assert jerusalem.grid == "ITM" and jerusalem.area == "core"
+    assert any("UTM36N_SHORT" in w for w in jerusalem.warnings)  # also fits in Sinai
+
+
+def test_user_examples():
+    itm = _one("234500-444444")
+    assert itm.grid == "ITM" and itm.area == "core"
+    assert find_coordinates("123456;123455") == []  # northing south of every area
 
 
 def test_single_point_wkt():
@@ -72,7 +111,7 @@ def test_explain_lists_every_reading():
     from app.bl.coordinates import explain
 
     readings = explain("714103/594828")
-    assert [(r["order"], r["grid"], r["in_region"]) for r in readings] == [
-        ("as_written", "UTM36N_SHORT", True), ("swapped", "UTM36N_SHORT", False)]
+    assert [(r["order"], r["grid"], r["area"]) for r in readings] == [
+        ("as_written", "UTM36N_SHORT", "core"), ("swapped", "UTM36N_SHORT", None)]
     assert explain("32.4700, 35.2781")[0]["in_region"] is True
     assert explain("hello") == []

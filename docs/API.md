@@ -288,29 +288,51 @@ Each coordinate:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `raw` | string | As written, e.g. `"714103/594828"` |
-| `grid` | enum | Which grid it was read as (below) |
+| `raw` | string | As written, e.g. `"714103/594828"`, `"N36 714103 3594828"` |
+| `grid` | string | `UTM<zone>N` (e.g. `UTM36N`, `UTM37N`), `UTM<zone>N_SHORT` (6-digit northing, leading `3` dropped), `ITM`, `WGS84` |
 | `lat`, `lon` | float | WGS84, 6 decimals |
-| `easting`, `northing` | int \| null | The grid values; for `UTM36N_SHORT` the northing is completed (`594828` → `3594828`). Null for `WGS84` |
-| `warnings` | string[] | e.g. `ambiguous: 1 other readings fall inside the region` |
+| `easting`, `northing` | int \| null | The grid values; a shortened northing is completed (`594828` → `3594828`). Null for `WGS84` |
+| `area` | `"core"` \| `"extended"` | `core`: Israel, Judea and Samaria, Gaza. `extended`: Lebanon, Syria, Jordan, Egypt (country boxes, not borders) |
+| `warnings` | string[] | e.g. `ambiguous: also readable as UTM36N_SHORT at 29.0932, 34.2947 (neighbouring country); ITM was chosen` |
 
-| `grid` | Written as | Example → place |
+What the service reads:
+
+| Written | Read as | Example → place |
 |---|---|---|
-| `UTM36N` | 6 digits / 7 digits (EPSG:32636) | `702818/3500548` → Hebron |
-| `UTM36N_SHORT` | 6 / 6, easting 550 000–850 000; the northing's leading `3` dropped | `714103/594828` → Jenin |
-| `ITM` | 6 / 6, easting 100 000–300 000 (EPSG:2039) | `219000/626000` → Jerusalem |
-| `WGS84` | `dd.ddd…` pair, either order | `32.4700, 35.2781` |
+| `714103/594828` (6 / 6) | Shortened UTM zone 36: the northing's leading `3` dropped. The reports' usual form | Jenin |
+| `702818/3500548` (6 / 7) | Full UTM, zone 36 (37 and 35 only if 36 lands outside every area) | Hebron |
+| `219000/626000`, `X=219000 Y=626000`, `ITM 219000/626000` | ITM (EPSG:2039) | Jerusalem |
+| `N36 714103 3594828`, `n36 0714103 3594828`, `36N 714103E 3594828N`, `UTM 36N: 714103/3594828` | UTM in the written zone | Jenin |
+| `37N 230000 3660000` | UTM zone 37 | southern Syria |
+| `32.4701, 35.2781`, `N32.4701 E35.2781`, `35.2781E 32.4701N` | WGS84 decimal degrees; letters decide which is which | Jenin |
+| `32°28'12.3"N 35°16'41.4"E`, `32°28.205'N 35°16.690'E`, `צפון 32.47 מזרח 35.28` | WGS84 degrees-minutes(-seconds) | Jenin |
 
-Separators: `/` `,` `\` `;` `-` `|`, or whitespace only after a marker
-(`נ.צ`, `נ"צ`, `נקודת ציון`). Either number may come first. A reading
-counts only inside the region (lat 29.4–33.4, lon 34.2–35.95). If both
-orders fit, the written order wins and a warning says so. Phone numbers,
-unit numbers, road and hill numbers, counts and dates do not match.
+Separators between two grid numbers: `/ \ , ; : | _ - – —`, or spaces only
+(after `נ"צ`, a zone, `UTM`/`ITM`/`geo`). `234500-444444` and
+`123456;123455` are read like `714103/594828`.
 
-The model also lists the coordinates it sees. Each one it returns is
-parsed by the same code and kept **only if its digits appear in the
-report**. Otherwise it is dropped with the warning
-`model coordinate '…' is not in the report; dropped`.
+**Two sources, one set of checks.** The model reads any notation and
+returns each coordinate's parts (below); a regex scan finds the usual
+shapes regardless. A model coordinate is kept only if its `raw` text is in
+the report and every digit it used is in `raw`. Code does every
+conversion, and tries the model's reading first, then the other order and
+the other grids.
+
+**Which reading wins:** what the report states (a written zone, a named
+grid), if it lands in any area; else a reading in the core; else the
+written order; else UTM before ITM. Another reading that also lands in an
+area is named in a warning.
+
+The model's reply for one coordinate (in `trace.model.reply.coordinates`):
+
+```json
+{"raw": "N36 714103 3594828", "system": "utm", "zone": 36,
+ "easting": "714103", "northing": "3594828", "lat": null, "lon": null}
+```
+
+`system`: `grid` (two numbers, no system named: the usual case), `utm` (a
+zone or "UTM" is written), `itm` (ITM is named), `geo` (degrees; `lat`
+and `lon` as written, e.g. `"32°28'12.3\"N"`).
 
 ### `trace` (`POST /extract` only)
 
@@ -339,7 +361,7 @@ Each coordinate step:
 | `raw` | string | As written / as returned |
 | `kept` | bool | Whether it is in the result |
 | `note` | string | Why, in Hebrew: the grid it was read as; "already found by the scan"; "the digits are not in the report, the model invented them" |
-| `readings` | array | Every grid reading tried, in both orders: `order` (`as_written`/`swapped`), `grid`, `lat`, `lon`, `easting`, `northing`, `in_region`. The first in-region reading is the one chosen. Empty for a model step that only confirms a coordinate the scan already found |
+| `readings` | array | Every reading tried, in both orders: `order` (`as_written`/`swapped`), `grid`, `lat`, `lon`, `easting`, `northing`, `area` (`core`/`extended`/null), `in_region`, `chosen` (the one that became the coordinate). Empty for a model step that only confirms a coordinate the scan already found |
 
 ---
 

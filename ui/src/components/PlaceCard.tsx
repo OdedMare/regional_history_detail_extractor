@@ -1,6 +1,6 @@
 import { MapPin } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
-import { GRID } from "@/lib/labels";
+import { AREA, gridLabel } from "@/lib/labels";
 import type { Extraction } from "@/types";
 
 export function PlaceCard({ result }: { result: Extraction }) {
@@ -18,7 +18,8 @@ export function PlaceCard({ result }: { result: Extraction }) {
           {location.coordinates.map((c) => (
             <li key={c.raw}>
               <code dir="ltr">{c.raw}</code>
-              <span className="badge">{GRID[c.grid] ?? c.grid}</span>
+              <span className="badge">{gridLabel(c.grid)}</span>
+              {c.area === "extended" && <span className="badge tone-info">{AREA.extended}</span>}
               <span className="latlon" dir="ltr">{c.lat.toFixed(5)}, {c.lon.toFixed(5)}</span>
               <CopyButton text={`${c.lat}, ${c.lon}`} label="העתק" />
             </li>

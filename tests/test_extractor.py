@@ -71,5 +71,22 @@ def test_trace_explains_every_decision():
     assert [s["source"] for s in steps] == ["text", "text", "model", "model"]
     assert steps[2]["kept"] and "כבר נמצא" in steps[2]["note"] and steps[2]["readings"] == []
     assert not steps[3]["kept"] and "המציא" in steps[3]["note"]
-    orders = {(r["order"], r["in_region"]) for r in steps[0]["readings"]}
-    assert orders == {("as_written", True), ("swapped", False)}
+    orders = {(r["order"], r["in_region"], r["chosen"]) for r in steps[0]["readings"]}
+    assert orders == {("as_written", True, True), ("swapped", False, False)}
+
+
+def test_formats_only_the_model_reads():
+    content = "נ\"צ מלא: 36N 714103E 3594828N, ומקור שני: 32°28'12.3\"N 35°16'41.4\"E"
+    reply = {"coordinates": [
+        {"raw": "36N 714103E 3594828N", "system": "utm", "zone": 36,
+         "easting": "714103", "northing": "3594828", "lat": None, "lon": None},
+        {"raw": "32°28'12.3\"N 35°16'41.4\"E", "system": "geo", "zone": None,
+         "easting": None, "northing": None, "lat": "32°28'12.3\"N", "lon": "35°16'41.4\"E"},
+    ]}
+    result = DetailExtractor(FakeLLM(reply), TimeResolver()).extract(content, ANCHOR, trace=True)
+    grids = [c["grid"] for c in result["location"]["coordinates"]]
+    assert grids == ["UTM36N", "WGS84"]
+    assert all(c["area"] == "core" for c in result["location"]["coordinates"])
+    steps = result["trace"]["coordinate_steps"]
+    assert [s["source"] for s in steps] == ["model", "model"]
+    assert all("פספסה" in s["note"] for s in steps)

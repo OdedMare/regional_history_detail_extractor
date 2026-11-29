@@ -50,8 +50,13 @@ then `TimeResolver` and `coordinates`) → `ReportsRepository.save`.
 - **The model reads; code decides** (R1). Nothing the model returns is
   written without a check in `bl/`: coordinates must have their digits in the
   report, times must fall in the window around `insert_time`.
-- **Coordinates are never converted by the model.** pyproj in
-  `bl/coordinates.py` only.
+- **Coordinates are never converted by the model** (R16). It returns the
+  parts of what is written; pyproj in `bl/coordinates/` converts. A new
+  notation is taught in the prompt's table, with an example, and a test in
+  `tests/test_model_coordinates.py`; it gets a regex in `coordinates/scan.py`
+  only if it is common enough to need the safety net.
+- **Areas are in `bl/coordinates/areas.py`** (R17): the core and the four
+  neighbours. Nothing else holds a bounding box.
 - **The text is always scanned for coordinates**, model or not (R2).
 - **A failed row is not written** (R10). Never set `extracted_at` on failure.
 - **Fill, don't overwrite; never clear** (R9). `geo`/`event_time` only where

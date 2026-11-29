@@ -10,7 +10,14 @@ from typing import List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
-Grid = Literal["UTM36N", "UTM36N_SHORT", "ITM", "WGS84"]
+# UTM<zone>N (UTM36N, UTM37N, UTM35N…), UTM<zone>N_SHORT (the northing's
+# leading 3 dropped), ITM, WGS84.
+Grid = str
+Area = Literal["core", "extended"]
+_GRID_DOC = ("UTM<zone>N (full UTM, e.g. UTM36N, UTM37N), UTM<zone>N_SHORT (6-digit "
+             "northing, leading 3 dropped), ITM (EPSG:2039) or WGS84 (degrees).")
+_AREA_DOC = ("core: Israel, Judea and Samaria, Gaza. extended: Lebanon, Syria, Jordan, "
+             "Egypt (country boxes, not borders).")
 TimeSource = Literal["text", "text_clock", "insert_time", "none"]
 Precision = Literal["minute", "hour", "part_of_day", "day", "unknown"]
 
@@ -63,15 +70,15 @@ class BatchRequest(BaseModel):
 
 class CoordinateOut(BaseModel):
     raw: str = Field(description="The coordinate exactly as written in the report.")
-    grid: Grid = Field(description="UTM36N (6/7 digits), UTM36N_SHORT (6/6, northing's "
-                                   "leading 3 dropped), ITM (EPSG:2039) or WGS84 degrees.")
+    grid: Grid = Field(description=_GRID_DOC)
     lat: float = Field(description="WGS84 latitude, 6 decimals.")
     lon: float = Field(description="WGS84 longitude, 6 decimals.")
     easting: Optional[int] = Field(None, description="Grid easting (null for WGS84).")
     northing: Optional[int] = Field(
         None, description="Grid northing, completed (3594828 for a written 594828).")
+    area: Area = Field(description=_AREA_DOC)
     warnings: List[str] = Field(default_factory=list,
-                                description="e.g. another reading also fell in the region.")
+                                description="e.g. another reading also fell in an area.")
 
 
 class LocationOut(BaseModel):
@@ -108,12 +115,14 @@ class ExtractionOut(BaseModel):
 
 class ReadingOut(BaseModel):
     order: Literal["as_written", "swapped"] = Field(description="Which number was read as easting.")
-    grid: Grid
+    grid: Grid = Field(description=_GRID_DOC)
     lat: float
     lon: float
     easting: Optional[int] = None
     northing: Optional[int] = None
-    in_region: bool = Field(description="Only readings inside the region can be chosen.")
+    area: Optional[Area] = Field(None, description=_AREA_DOC + " Null: outside every area.")
+    in_region: bool = Field(description="area is not null. Only these can be chosen.")
+    chosen: bool = Field(False, description="This reading became the coordinate.")
 
 
 class CoordinateStepOut(BaseModel):

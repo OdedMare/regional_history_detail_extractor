@@ -1,5 +1,5 @@
 import { Check, X } from "lucide-react";
-import { GRID, ORDER } from "@/lib/labels";
+import { AREA, gridLabel, ORDER } from "@/lib/labels";
 import type { CoordinateStep } from "@/types";
 
 export function CoordinateSteps({ steps }: { steps: CoordinateStep[] }) {
@@ -26,21 +26,21 @@ export function CoordinateSteps({ steps }: { steps: CoordinateStep[] }) {
 }
 
 function Readings({ step }: { step: CoordinateStep }) {
-  const chosen = step.kept ? step.readings.findIndex((r) => r.in_region) : -1;
+  const chosen = step.readings.findIndex((r) => r.chosen);
   return (
     <div className="table-wrap">
       <table className="readings">
         <caption>כל הקריאות שנוסו</caption>
         <thead>
-          <tr><th>סדר</th><th>רשת</th><th>קו רוחב, אורך</th><th>באזור?</th></tr>
+          <tr><th>סדר</th><th>רשת</th><th>קו רוחב, אורך</th><th>אזור</th></tr>
         </thead>
         <tbody>
           {step.readings.map((r, i) => (
             <tr key={i} className={i === chosen ? "is-chosen" : ""}>
               <td>{ORDER[r.order]}</td>
-              <td>{GRID[r.grid] ?? r.grid}</td>
+              <td>{gridLabel(r.grid)}</td>
               <td dir="ltr">{r.lat.toFixed(4)}, {r.lon.toFixed(4)}</td>
-              <td>{r.in_region ? (i === chosen ? "כן, נבחר" : "כן") : "לא"}</td>
+              <td>{r.area ? AREA[r.area] : "מחוץ לאזורים"}{i === chosen ? " · נבחר" : ""}</td>
             </tr>
           ))}
         </tbody>
@@ -48,3 +48,4 @@ function Readings({ step }: { step: CoordinateStep }) {
     </div>
   );
 }
+

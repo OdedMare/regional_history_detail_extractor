@@ -47,7 +47,8 @@ npm run typecheck && npm run lint && npm run build
   ✓ / ✗ / ← (`stepTone`).
 - **RTL first.** Logical properties (`inset-inline-start`,
   `padding-inline-start`, `margin-inline-start`), `dir="ltr"` only on
-  coordinates, WKT, JSON and the anchor line. Check light, dark and a 390px
+  coordinates, WKT, JSON and the anchor line. A coordinate inside Hebrew text
+  is isolated (`unicode-bidi: isolate`) or `33°16'48"N` gets reordered. Check light, dark and a 390px
   phone: no horizontal page scroll.
 - Tokens from `tokens.css`; colour carries meaning only (blue = action or
   time, teal = coordinates, violet = place, green / red / amber = kept /

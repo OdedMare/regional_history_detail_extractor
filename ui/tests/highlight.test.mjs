@@ -33,3 +33,13 @@ test("step tone from its first sign", () => {
   assert.equal(stepTone("← done"), "result");
   assert.equal(stepTone("המודל"), null);
 });
+
+test("grid labels cover every zone", async () => {
+  const { gridLabel, AREA } = await import("../src/lib/labels.ts");
+  assert.equal(gridLabel("UTM36N"), "UTM 36N");
+  assert.equal(gridLabel("UTM37N"), "UTM 37N");
+  assert.equal(gridLabel("UTM36N_SHORT"), "UTM 36N מקוצר");
+  assert.equal(gridLabel("ITM"), "רשת ישראל (ITM)");
+  assert.equal(gridLabel("SOMETHING"), "SOMETHING");
+  assert.equal(AREA.extended, "מדינה שכנה");
+});

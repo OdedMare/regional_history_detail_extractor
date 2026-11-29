@@ -7,7 +7,8 @@ RHX_TEST_DATABASE_URL=postgresql://postgres@localhost:5432/postgres python -m py
 
 | File | Covers | Needs |
 |---|---|---|
-| `test_coordinates.py` | Grid detection, both orders, separators, non-coordinates, WKT | — |
+| `test_coordinates.py` | The regex scan: separators, written zones, areas, ambiguity warnings, non-coordinates, WKT | — |
+| `test_model_coordinates.py` | The model's coordinate parts: every notation, invented and completed digits dropped, a wrong system or zone corrected | — |
 | `test_time_resolver.py` | Window check, offsets, clock fallback, insert_time fallback | — |
 | `test_extractor.py` | Model reply + checks: invented coordinates dropped, missed ones found | — |
 | `test_llm_client.py` | Ladder step-down and memory, parse retry, overflow, URL normalising | — |

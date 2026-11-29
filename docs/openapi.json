@@ -334,14 +334,8 @@
           },
           "grid": {
             "type": "string",
-            "enum": [
-              "UTM36N",
-              "UTM36N_SHORT",
-              "ITM",
-              "WGS84"
-            ],
             "title": "Grid",
-            "description": "UTM36N (6/7 digits), UTM36N_SHORT (6/6, northing's leading 3 dropped), ITM (EPSG:2039) or WGS84 degrees."
+            "description": "UTM<zone>N (full UTM, e.g. UTM36N, UTM37N), UTM<zone>N_SHORT (6-digit northing, leading 3 dropped), ITM (EPSG:2039) or WGS84 (degrees)."
           },
           "lat": {
             "type": "number",
@@ -377,13 +371,22 @@
             "title": "Northing",
             "description": "Grid northing, completed (3594828 for a written 594828)."
           },
+          "area": {
+            "type": "string",
+            "enum": [
+              "core",
+              "extended"
+            ],
+            "title": "Area",
+            "description": "core: Israel, Judea and Samaria, Gaza. extended: Lebanon, Syria, Jordan, Egypt (country boxes, not borders)."
+          },
           "warnings": {
             "items": {
               "type": "string"
             },
             "type": "array",
             "title": "Warnings",
-            "description": "e.g. another reading also fell in the region."
+            "description": "e.g. another reading also fell in an area."
           }
         },
         "type": "object",
@@ -391,7 +394,8 @@
           "raw",
           "grid",
           "lat",
-          "lon"
+          "lon",
+          "area"
         ],
         "title": "CoordinateOut"
       },
@@ -725,13 +729,8 @@
           },
           "grid": {
             "type": "string",
-            "enum": [
-              "UTM36N",
-              "UTM36N_SHORT",
-              "ITM",
-              "WGS84"
-            ],
-            "title": "Grid"
+            "title": "Grid",
+            "description": "UTM<zone>N (full UTM, e.g. UTM36N, UTM37N), UTM<zone>N_SHORT (6-digit northing, leading 3 dropped), ITM (EPSG:2039) or WGS84 (degrees)."
           },
           "lat": {
             "type": "number",
@@ -763,10 +762,32 @@
             ],
             "title": "Northing"
           },
+          "area": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "core",
+                  "extended"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area",
+            "description": "core: Israel, Judea and Samaria, Gaza. extended: Lebanon, Syria, Jordan, Egypt (country boxes, not borders). Null: outside every area."
+          },
           "in_region": {
             "type": "boolean",
             "title": "In Region",
-            "description": "Only readings inside the region can be chosen."
+            "description": "area is not null. Only these can be chosen."
+          },
+          "chosen": {
+            "type": "boolean",
+            "title": "Chosen",
+            "description": "This reading became the coordinate.",
+            "default": false
           }
         },
         "type": "object",

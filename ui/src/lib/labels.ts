@@ -1,10 +1,15 @@
 // Hebrew for the service's codes, and the date format. Pure.
 
-export const GRID: Record<string, string> = {
-  UTM36N: "UTM 36N",
-  UTM36N_SHORT: "UTM 36N מקוצר",
-  ITM: "רשת ישראל (ITM)",
-  WGS84: "מעלות (WGS84)",
+/** UTM36N → "UTM 36N", UTM36N_SHORT → "UTM 36N מקוצר", ITM, WGS84; anything else as is. */
+export function gridLabel(grid: string): string {
+  const utm = /^UTM(\d{1,2})N(_SHORT)?$/.exec(grid);
+  if (utm) return `UTM ${utm[1]}N${utm[2] ? " מקוצר" : ""}`;
+  return { ITM: "רשת ישראל (ITM)", WGS84: "מעלות (WGS84)" }[grid] ?? grid;
+}
+
+export const AREA: Record<string, string> = {
+  core: "ישראל, איו״ש ועזה",
+  extended: "מדינה שכנה",
 };
 
 export const SOURCE: Record<string, { label: string; tone: "good" | "info" | "warn" | "bad" }> = {

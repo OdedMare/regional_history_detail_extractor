@@ -23,6 +23,21 @@ from app.bl.time_resolver import PRECISIONS, TimeResolver
 
 _HEBREW_WEEKDAYS = ("שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת", "ראשון")
 
+_COORDINATE = {
+    "type": "object",
+    "properties": {
+        "raw": {"type": "string"},
+        "system": {"type": "string", "enum": ["grid", "utm", "itm", "geo"]},
+        "zone": {"type": ["integer", "null"]},
+        "easting": {"type": ["string", "null"]},
+        "northing": {"type": ["string", "null"]},
+        "lat": {"type": ["string", "null"]},
+        "lon": {"type": ["string", "null"]},
+    },
+    "required": ["raw", "system", "zone", "easting", "northing", "lat", "lon"],
+    "additionalProperties": False,
+}
+
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -31,7 +46,7 @@ SCHEMA = {
         "event_time": {"type": ["string", "null"]},
         "time_expression": {"type": ["string", "null"]},
         "precision": {"type": "string", "enum": list(PRECISIONS)},
-        "coordinates": {"type": "array", "items": {"type": "string"}},
+        "coordinates": {"type": "array", "items": _COORDINATE},
         "location_text": {"type": ["string", "null"]},
     },
     "required": ["reasoning", "event_time", "time_expression", "precision",

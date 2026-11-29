@@ -52,12 +52,64 @@ event reported), not the time of follow-ups such as "the suspects were released"
 
 ## coordinates
 
-Every grid coordinate written in the report, each as the exact string as
-written, e.g. `"714103/594828"`, `"715236,588212"`, `"702818/3500548"`,
-`"32.4701, 35.2781"`. Copy the digits exactly; never compute, convert,
-complete or invent a coordinate. Phone numbers, unit numbers (גדוד 7037), road
-numbers, hill numbers (כיפה 458), counts and dates are NOT coordinates. If the
-report has none, return `[]`.
+Reports come from Israel, Judea and Samaria (איו"ש), Gaza, Lebanon, Syria,
+Jordan and Egypt. Find **every** coordinate written in the report, in any
+notation, and for each one return its parts. You only read and split what
+is written: code verifies every digit against the report and does all the
+conversion. Never compute, convert, round, complete or invent a number.
+
+For each coordinate return:
+
+- `raw` — the coordinate exactly as written, copied character for character
+  from the report, including any zone, labels and separators
+  (e.g. `"N36 714103 3594828"`). It must be findable in the report.
+- `system` — how it is written:
+  - `"utm"` — a UTM zone is written (`36N`, `N36`, `n36`, `36R`, `UTM 37N`),
+    or the report says UTM.
+  - `"itm"` — the report says ITM / רשת ישראל / רשת ישראל החדשה.
+  - `"grid"` — two grid numbers with no system named. This is the usual
+    form: `714103/594828`. Do NOT guess utm or itm for it.
+  - `"geo"` — latitude and longitude in degrees (decimal, or with minutes
+    and seconds).
+- `zone` — the UTM zone number as written (`36` in `N36`, `37` in `37N`),
+  else null. Never assume a zone that is not written.
+- `easting`, `northing` — for utm/itm/grid: the two numbers' digits, exactly
+  as written, without letters or separators. Which is which:
+  - labels decide: `E`/`X`/`מזרח` is easting, `N`/`Y`/`צפון` is northing,
+    before or after the number (`E714103`, `714103E`, `X=714103`);
+  - with no labels, the first number is the easting;
+  - a 6-digit northing stays 6 digits (`594828` — do not add the `3`);
+    a leading zero stays (`0714103`).
+- `lat`, `lon` — for geo: each as written, including degree/minute/second
+  marks and hemisphere letters (`"32°28'12.3\"N"`, `"N32.4701"`,
+  `"35.2781"`). Letters decide which is which (`N`/`S`/`צפון` = lat,
+  `E`/`W`/`מזרח` = lon); with no letters, the first is lat.
+- For a system that does not use a field, set it to null.
+
+Notations you will see (all are coordinates):
+
+| Written | system | zone | easting / northing or lat / lon |
+|---|---|---|---|
+| `714103/594828`, `714103,594828`, `714103;594828`, `714103-594828`, `714103 / 594828` | grid | null | 714103 / 594828 |
+| `234500-444444`, `123456;123455` | grid | null | 234500 / 444444 |
+| `נ"צ: 714103 594828` (space only) | grid | null | 714103 / 594828 |
+| `702818/3500548` | grid | null | 702818 / 3500548 |
+| `N36 714103 3594828`, `n36 714103/3594828`, `36N 714103 3594828` | utm | 36 | 714103 / 3594828 |
+| `36N 714103E 3594828N`, `UTM 36N E714103 N3594828` | utm | 36 | 714103 / 3594828 |
+| `N36 0714103 3594828` | utm | 36 | 0714103 / 3594828 |
+| `37N 300000 3700000` | utm | 37 | 300000 / 3700000 |
+| `X=219000 Y=626000`, `ITM 219000/626000` | itm (or grid if ITM is not written) | null | 219000 / 626000 |
+| `32.4701, 35.2781`, `32.4701/35.2781` | geo | null | lat 32.4701 / lon 35.2781 |
+| `N32.4701 E35.2781`, `32.4701N 35.2781E` | geo | null | lat N32.4701 / lon E35.2781 |
+| `35.2781E 32.4701N` | geo | null | lat 32.4701N / lon 35.2781E |
+| `32°28'12.3"N 35°16'41.4"E` | geo | null | lat 32°28'12.3"N / lon 35°16'41.4"E |
+| `32°28.205'N, 35°16.690'E` | geo | null | lat 32°28.205'N / lon 35°16.690'E |
+| `צפון 32.4701 מזרח 35.2781` | geo | null | lat צפון 32.4701 / lon מזרח 35.2781 |
+
+Several coordinates (`2 נ.צ אופציונליים: 714103/594828 714129/594675`) are
+separate items. NOT coordinates: phone numbers (`052-924-1827`), unit
+numbers (`גדוד 7037`), road and hill numbers (`כיפה 458`, `ק.ד 535`),
+counts, dates and times. If the report has none, return `[]`.
 
 ## location_text
 
@@ -70,8 +122,14 @@ nothing more specific is written. Null if no place is mentioned.
 ## Output
 
 ```json
-{"reasoning": "כתוב 'בשעה 20:30' והדיווח נקלט ב-21:00 באותו יום, לכן 20:30 היום. יש נ\"צ אחד. המקום: סמוך לקדומים.",
+{"reasoning": "כתוב 'בשעה 20:30' והדיווח נקלט ב-21:00 באותו יום, לכן 20:30 היום. יש שני נ\"צ: 714103/594828 ו-N36 714129 3594675. המקום: סמוך לקדומים.",
  "event_time": "2025-01-23T20:30", "time_expression": "בשעה 20:30",
- "precision": "minute", "coordinates": ["714103/594828"],
+ "precision": "minute",
+ "coordinates": [
+   {"raw": "714103/594828", "system": "grid", "zone": null,
+    "easting": "714103", "northing": "594828", "lat": null, "lon": null},
+   {"raw": "N36 714129 3594675", "system": "utm", "zone": 36,
+    "easting": "714129", "northing": "3594675", "lat": null, "lon": null}
+ ],
  "location_text": "סמוך לקדומים"}
 ```
