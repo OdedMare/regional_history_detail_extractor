@@ -79,6 +79,11 @@ class CoordinateOut(BaseModel):
     area: Area = Field(description=_AREA_DOC)
     warnings: List[str] = Field(default_factory=list,
                                 description="e.g. another reading also fell in an area.")
+    utm_zone: int = Field(description="UTM zone (north). A UTM reading keeps its own "
+                                      "zone; ITM / WGS84 use the zone of their longitude.")
+    utm_easting: int = Field(description="UTM easting in utm_zone, metres. Always set.")
+    utm_northing: int = Field(description="UTM northing in utm_zone, metres, full "
+                                          "7 digits. Always set.")
 
 
 class LocationOut(BaseModel):

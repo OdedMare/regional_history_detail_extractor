@@ -16,6 +16,10 @@ export interface Coordinate {
   northing: number | null;
   area: Area;
   warnings: string[];
+  /** Always set: UTM north, whatever grid the report used. */
+  utm_zone: number;
+  utm_easting: number;
+  utm_northing: number;
 }
 
 export interface Reading {

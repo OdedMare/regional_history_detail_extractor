@@ -3,7 +3,7 @@
 | Module | Owns |
 |---|---|
 | `areas.py` | Where reports come from: the core (Israel, Judea and Samaria, Gaza) and the neighbours (Lebanon, Syria, Jordan, Egypt); `area_of(lat, lon)` |
-| `model.py` | `Coordinate`, and a reading as the trace shows it |
+| `model.py` | `Coordinate` (with its UTM: `to_utm`), and a reading as the trace shows it |
 | `grids.py` | Grid numbers to WGS84: UTM by zone, shortened UTM, ITM; the candidates two unlabelled numbers fit |
 | `choice.py` | Which reading wins: core before neighbours, then the written order, then UTM before ITM |
 | `scan.py` | The regex scan of the text, `explain`, WKT, dedupe |

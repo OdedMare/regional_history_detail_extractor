@@ -115,3 +115,14 @@ def test_explain_lists_every_reading():
         ("as_written", "UTM36N_SHORT", "core"), ("swapped", "UTM36N_SHORT", None)]
     assert explain("32.4700, 35.2781")[0]["in_region"] is True
     assert explain("hello") == []
+
+
+def test_every_grid_carries_utm():
+    short = _one("נ.צ 714103/594828")
+    assert (short.utm_zone, short.utm_easting, short.utm_northing) == (36, 714103, 3594828)
+    wgs = _one("32.470077, 35.278156")
+    assert wgs.utm_zone == 36
+    assert abs(wgs.utm_easting - 714103) <= 2 and abs(wgs.utm_northing - 3594828) <= 2
+    itm = _one("ITM 220000/630000")
+    assert itm.utm_zone == 36 and itm.utm_easting > 0 and 3_400_000 < itm.utm_northing < 3_600_000
+    assert {"utm_zone", "utm_easting", "utm_northing"} <= set(itm.as_dict())

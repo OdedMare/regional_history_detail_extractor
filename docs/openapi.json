@@ -387,6 +387,21 @@
             "type": "array",
             "title": "Warnings",
             "description": "e.g. another reading also fell in an area."
+          },
+          "utm_zone": {
+            "type": "integer",
+            "title": "Utm Zone",
+            "description": "UTM zone (north). A UTM reading keeps its own zone; ITM / WGS84 use the zone of their longitude."
+          },
+          "utm_easting": {
+            "type": "integer",
+            "title": "Utm Easting",
+            "description": "UTM easting in utm_zone, metres. Always set."
+          },
+          "utm_northing": {
+            "type": "integer",
+            "title": "Utm Northing",
+            "description": "UTM northing in utm_zone, metres, full 7 digits. Always set."
           }
         },
         "type": "object",
@@ -395,7 +410,10 @@
           "grid",
           "lat",
           "lon",
-          "area"
+          "area",
+          "utm_zone",
+          "utm_easting",
+          "utm_northing"
         ],
         "title": "CoordinateOut"
       },

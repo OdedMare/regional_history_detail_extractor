@@ -1,0 +1,16 @@
+Metadata-Version: 2.4
+Name: regional-history-detail-extractor
+Version: 0.1.0
+Summary: Extracts event time and coordinates from Hebrew operational reports in regional_history.temp_data_store
+Requires-Python: >=3.11
+Requires-Dist: fastapi<1,>=0.110
+Requires-Dist: uvicorn<1,>=0.23
+Requires-Dist: pydantic<3,>=2.5
+Requires-Dist: pydantic-settings<3,>=2.2
+Requires-Dist: httpx>=0.27
+Requires-Dist: psycopg[binary]<4,>=3.1
+Requires-Dist: psycopg-pool<4,>=3.1
+Requires-Dist: openai<2,>=1.40
+Requires-Dist: pyproj<4,>=3.6
+Provides-Extra: dev
+Requires-Dist: pytest>=8.0; extra == "dev"

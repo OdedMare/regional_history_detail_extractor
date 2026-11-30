@@ -111,7 +111,8 @@ curl -s localhost:8000/extract -H 'content-type: application/json' -d '{
     "coordinates": [
       {"raw": "714103/594828", "grid": "UTM36N_SHORT",
        "lat": 32.470077, "lon": 35.278156,
-       "easting": 714103, "northing": 3594828, "warnings": []}
+       "easting": 714103, "northing": 3594828, "warnings": [],
+       "utm_zone": 36, "utm_easting": 714103, "utm_northing": 3594828}
     ],
     "geo_wkt": "POINT(35.2781560 32.4700770)",
     "location_text": "סמוך ליצהר"
@@ -294,6 +295,7 @@ Each coordinate:
 | `easting`, `northing` | int \| null | The grid values; a shortened northing is completed (`594828` → `3594828`). Null for `WGS84` |
 | `area` | `"core"` \| `"extended"` | `core`: Israel, Judea and Samaria, Gaza. `extended`: Lebanon, Syria, Jordan, Egypt (country boxes, not borders) |
 | `warnings` | string[] | e.g. `ambiguous: also readable as UTM36N_SHORT at 29.0932, 34.2947 (neighbouring country); ITM was chosen` |
+| `utm_zone`, `utm_easting`, `utm_northing` | int | Always set: the point in UTM north, whatever it was written in. A UTM reading keeps its own zone and (completed) numbers; ITM and WGS84 are converted into the zone their longitude falls in (36 for Israel) |
 
 What the service reads:
 
