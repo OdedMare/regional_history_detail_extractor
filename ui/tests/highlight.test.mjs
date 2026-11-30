@@ -43,3 +43,11 @@ test("grid labels cover every zone", async () => {
   assert.equal(gridLabel("SOMETHING"), "SOMETHING");
   assert.equal(AREA.extended, "מדינה שכנה");
 });
+
+test("every escalation code and mode has Hebrew", async () => {
+  const { REASON, MODE } = await import("../src/lib/labels.ts");
+  for (const code of ["relative_time", "several_clocks", "coordinate_hint", "ambiguous_coordinate", "forced"]) {
+    assert.ok(REASON[code], code);
+  }
+  for (const mode of ["auto", "rules", "model"]) assert.ok(MODE[mode].label, mode);
+});

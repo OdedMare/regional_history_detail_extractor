@@ -17,6 +17,7 @@ pip install -e '.[dev]'
 python -m pytest -q                                   # no services needed
 RHX_TEST_DATABASE_URL=postgresql://... python -m pytest -q tests/test_postgres.py   # PostGIS
 python -m app.export_openapi                          # after any route/contract change
+python -m app.measure_rules export.txt                # after any change to bl/rules/
 uvicorn app.main:app --reload
 cd ui && npm install && npm run dev                   # the UI on :3000
 cd ui && npm test && npm run typecheck && npm run lint
@@ -42,11 +43,18 @@ Business logic in `app/bl/` (no SQL, no HTTP); data access in `app/dal/`
 | `tests/` | See [tests/CLAUDE.md](tests/CLAUDE.md) |
 | `ui/` | The web page (Next.js, TypeScript). See [ui/CLAUDE.md](ui/CLAUDE.md) |
 
-Request flow: route → `ReportService` → `DetailExtractor` (model call,
-then `TimeResolver` and `coordinates`) → `ReportsRepository.save`.
+Request flow: route → `ReportService` → `DetailExtractor` → `rules.run`
+(no model); only if it escalates, the model call, then `TimeResolver` and
+`coordinate_selection` → `ReportsRepository.save` (skipped when
+`needs_model`).
 
 ## Locked rules
 
+- **Rules first; the model only on doubt** (R18). `bl/rules/` settles a
+  report or names why it cannot (`escalated_because`). It never guesses a
+  relative time, picks between clocks, or reads an unfamiliar notation:
+  those escalate. `TIME_WORDS` errs wide. Under `mode: "rules"` a report
+  that needs the model is never written.
 - **The model reads; code decides** (R1). Nothing the model returns is
   written without a check in `bl/`: coordinates must have their digits in the
   report, times must fall in the window around `insert_time`.

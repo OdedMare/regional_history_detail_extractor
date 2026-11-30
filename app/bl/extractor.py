@@ -1,62 +1,38 @@
-"""One report in, one JSON result out.
+"""One report in, one JSON result out -- rules first, the model when needed (R18).
 
-The model reads the Hebrew (`prompts/extract.md`) and explains itself in
-`reasoning`; code decides what to believe of it:
+| `mode` | What runs |
+|---|---|
+| `auto` (default) | The rules (`rules/`). If they find something they cannot settle -- a relative time, several clocks, coordinate-like text the scan did not read -- the model runs, with the reasons recorded |
+| `rules` | The rules only. A report that needs the model is returned with `needs_model: true` and is not written |
+| `model` | The model always, as before R18 |
 
-- time: `time_resolver.py` checks the model's value against `insert_time`
-  and falls back to an explicit clock in the text, then to `insert_time`.
-- coordinates: `coordinate_selection.py` scans the text regardless of the
-  model, and keeps a model coordinate only if its digits are in the report.
+On the model path the model reads the Hebrew (`prompts/extract.md`) and
+code decides what to believe: `time_resolver.py` checks its time,
+`coordinate_selection.py` scans the text regardless and verifies every
+coordinate the model returns.
 
-With `trace=True` the result also carries how it was reached: the prompt,
-the model call, and each decision step (`trace`, for the UI). The trace is
-never stored.
+Every result says `method` ("rules" / "model") and `escalated_because`.
+With `trace=True` it also carries how it was reached (never stored).
 """
 
 from datetime import datetime
-from importlib import resources
-from typing import Optional
+from typing import List, Optional
 
-from app.bl import coordinate_selection
+from app.bl import coordinate_selection, rules
 from app.bl import coordinates as coords
-from app.bl.time_resolver import PRECISIONS, TimeResolver
+from app.bl.model_schema import SCHEMA, load_prompt
+from app.bl.rules import Escalation
+from app.bl.time_resolver import TimeResolver, TimeResult
 
+MODES = ("auto", "rules", "model")
 _HEBREW_WEEKDAYS = ("שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת", "ראשון")
-
-_COORDINATE = {
-    "type": "object",
-    "properties": {
-        "raw": {"type": "string"},
-        "system": {"type": "string", "enum": ["grid", "utm", "itm", "geo"]},
-        "zone": {"type": ["integer", "null"]},
-        "easting": {"type": ["string", "null"]},
-        "northing": {"type": ["string", "null"]},
-        "lat": {"type": ["string", "null"]},
-        "lon": {"type": ["string", "null"]},
-    },
-    "required": ["raw", "system", "zone", "easting", "northing", "lat", "lon"],
-    "additionalProperties": False,
+_REASON_HE = {
+    "relative_time": "ביטוי זמן שהחוקים לא מפענחים",
+    "several_clocks": "כמה שעות שונות",
+    "coordinate_hint": "משהו שנראה כמו נ\"צ ולא פוענח",
+    "ambiguous_coordinate": "נ\"צ עם יותר מקריאה אחת אפשרית",
+    "forced": "התבקש מודל (mode=model)",
 }
-
-SCHEMA = {
-    "type": "object",
-    "properties": {
-        # First, so the model reasons before it commits to the answer.
-        "reasoning": {"type": "string"},
-        "event_time": {"type": ["string", "null"]},
-        "time_expression": {"type": ["string", "null"]},
-        "precision": {"type": "string", "enum": list(PRECISIONS)},
-        "coordinates": {"type": "array", "items": _COORDINATE},
-        "location_text": {"type": ["string", "null"]},
-    },
-    "required": ["reasoning", "event_time", "time_expression", "precision",
-                 "coordinates", "location_text"],
-    "additionalProperties": False,
-}
-
-
-def load_prompt(name: str = "extract") -> str:
-    return resources.files("app.bl.prompts").joinpath(name + ".md").read_text("utf-8")
 
 
 class DetailExtractor:
@@ -66,16 +42,58 @@ class DetailExtractor:
         self._timezone = timezone
         self._system = load_prompt()
 
-    def extract(self, content: str, insert_time: Optional[datetime], trace: bool = False) -> dict:
-        """The result for one report. Raises `ModelError` if the model fails."""
+    def extract(self, content: str, insert_time: Optional[datetime], trace: bool = False,
+                mode: str = "auto") -> dict:
+        """The result for one report. Raises `ModelError` if the model is
+        needed and fails."""
         content = content or ""
+        if mode == "model":
+            return self._with_model(content, insert_time, trace,
+                                    [Escalation("forced", "mode=model")])
+        found = rules.run(content, insert_time)
+        if found.escalations and mode != "rules":
+            return self._with_model(content, insert_time, trace, found.escalations)
+        return self._with_rules(content, insert_time, trace, found)
+
+    def _with_rules(self, content, insert_time, trace, found: rules.RulesResult) -> dict:
+        needs_model = bool(found.escalations)
+        decision = _decision_steps(found.escalations, model_called=False)
+        if needs_model:
+            decision.append("← mode=rules: נדרש מודל, ולכן הדיווח לא ייכתב לטבלה")
+        result = self._result(content, insert_time, found.time, found.coordinates,
+                              found.coordinate_warnings, None, None, "rules",
+                              found.escalations, needs_model)
+        if trace:
+            result["trace"] = {
+                "anchor": self._anchor_line(insert_time), "decision": decision,
+                "system_prompt": None, "user_turn": None, "model": None,
+                "time_steps": found.time.steps, "coordinate_steps": found.coordinate_steps,
+            }
+        return result
+
+    def _with_model(self, content, insert_time, trace, reasons: List[Escalation]) -> dict:
         user_turn = self._user_turn(content, insert_time)
         meta: dict = {}
         reply = self._llm.complete_json(self._system, user_turn, SCHEMA, meta=meta)
         time = self._times.resolve(reply, content, insert_time)
-        found, coordinate_warnings, coordinate_steps = coordinate_selection.select(
-            content, reply.get("coordinates"))
-        result = {
+        found, warnings, steps = coordinate_selection.select(content, reply.get("coordinates"))
+        result = self._result(content, insert_time, time, found, warnings,
+                              _text(reply.get("location_text")), _text(reply.get("reasoning")),
+                              "model", reasons, False)
+        if trace:
+            result["trace"] = {
+                "anchor": self._anchor_line(insert_time),
+                "decision": _decision_steps(reasons, model_called=True),
+                "system_prompt": self._system, "user_turn": user_turn,
+                "model": {**_model_meta(meta), "reply": reply},
+                "time_steps": time.steps, "coordinate_steps": steps,
+            }
+        return result
+
+    @staticmethod
+    def _result(content, insert_time, time: TimeResult, found, coordinate_warnings,
+                location_text, reasoning, method, reasons, needs_model) -> dict:
+        return {
             "content": content,
             "insert_time": _iso(insert_time),
             "event_time": _iso(time.value),
@@ -83,21 +101,14 @@ class DetailExtractor:
             "location": {
                 "coordinates": [c.as_dict() for c in found],
                 "geo_wkt": coords.to_wkt(found),
-                "location_text": _text(reply.get("location_text")),
+                "location_text": location_text,
             },
-            "reasoning": _text(reply.get("reasoning")),
+            "reasoning": reasoning,
+            "method": method,
+            "escalated_because": [r.as_dict() for r in reasons],
+            "needs_model": needs_model,
             "warnings": time.warnings + coordinate_warnings,
         }
-        if trace:
-            result["trace"] = {
-                "anchor": self._anchor_line(insert_time),
-                "system_prompt": self._system,
-                "user_turn": user_turn,
-                "model": {**_model_meta(meta), "reply": reply},
-                "time_steps": time.steps,
-                "coordinate_steps": coordinate_steps,
-            }
-        return result
 
     def _anchor_line(self, insert_time: Optional[datetime]) -> str:
         if insert_time is None:
@@ -109,6 +120,17 @@ class DetailExtractor:
 
     def _user_turn(self, content: str, insert_time: Optional[datetime]) -> str:
         return '%s\n\nהדיווח:\n"""\n%s\n"""' % (self._anchor_line(insert_time), content.strip())
+
+
+def _decision_steps(reasons: List[Escalation], model_called: bool) -> List[str]:
+    """Why the rules were enough, or why the model was called -- in Hebrew."""
+    if not reasons:
+        return ["✓ אין ביטוי זמן יחסי, אין כמה שעות, ואין טקסט שנראה כמו נ\"צ ולא פוענח",
+                "← החוקים הספיקו, המודל לא נקרא"]
+    steps = ['✗ %s: "%s"' % (_REASON_HE.get(r.code, r.code), r.evidence) for r in reasons]
+    if model_called:
+        steps.append("← לכן המודל נקרא")
+    return steps
 
 
 def _model_meta(meta: dict) -> dict:

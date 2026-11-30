@@ -217,3 +217,23 @@ pre.system { color: var(--text-muted); }
   .timeline > li { padding-inline-start: 32px; }
   .readings th, .readings td { padding: 5px 4px; white-space: normal; }
 }
+
+/* -- mode picker and method banner (R18) -------------------------------- */
+.segmented {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px;
+  background: var(--surface-3); border-radius: 999px;
+}
+.segmented button {
+  min-height: 36px; padding: 0 8px; font: inherit; font-size: 0.85rem; font-weight: 600;
+  color: var(--text-soft); background: transparent; border: 0; border-radius: 999px; cursor: pointer;
+}
+.segmented button.is-on { color: var(--text); background: var(--surface); box-shadow: var(--shadow-soft); }
+.method { padding: 12px 16px; }
+.method p { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0; }
+.method.is-rules { color: var(--success); background: var(--success-soft); border-color: transparent; }
+.method.is-rules .muted { color: var(--text-soft); }
+.method.is-model { color: var(--primary); background: var(--primary-soft); border-color: transparent; }
+.method.is-warn { color: var(--warning); background: var(--warning-soft); border-color: transparent; }
+.method .muted.small { margin-top: 6px; }
+.reasons { display: grid; gap: 4px; margin: 8px 0 0; padding: 0; list-style: none; color: var(--text); }
+.reasons q { quotes: '"' '"'; }

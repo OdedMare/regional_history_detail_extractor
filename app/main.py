@@ -38,7 +38,8 @@ from app.errors import ExtractorError
 _log = logging.getLogger("rhx")
 
 _DESCRIPTION = """
-Extracts **when** and **where** from Hebrew operational reports in
+Extracts **when** and **where** -- by rules first, by the model only when
+the rules cannot settle a report -- from Hebrew operational reports in
 `regional_history.temp_data_store`: the event time (resolved against the
 report's `insert_time`) and every grid coordinate (UTM 36N full or shortened,
 ITM, WGS84), converted to WGS84 and written back as `geo` (SRID 4326).
@@ -118,14 +119,15 @@ def _routes(app: FastAPI) -> None:
               summary="Extract from free text (no database)", responses=_MODEL_ERRORS)
     def extract(body: ExtractRequest, request: Request):
         """Runs the extraction on any text. Reads and writes nothing, so it is
-        the place to try a report or a prompt change. With `trace: true` the
-        response also says how every value was reached (the UI uses this)."""
+        the place to try a report or a prompt change. `mode` picks rules
+        first (auto), rules only, or the model always. With `trace: true`
+        the response also says how every value was reached (the UI uses this)."""
         c = request.app.state.container
         zone = ZoneInfo(c.settings.timezone)
         anchor = body.insert_time or datetime.now(zone).replace(second=0, microsecond=0)
         if anchor.tzinfo is not None:
             anchor = anchor.astimezone(zone).replace(tzinfo=None)
-        return c.service.extract_text(body.content, anchor, body.trace)
+        return c.service.extract_text(body.content, anchor, body.trace, body.mode)
 
     @app.post("/reports/{report_id}/extract", response_model=ReportOut, tags=["extract"],
               summary="Extract one row and write it back",
@@ -137,7 +139,7 @@ def _routes(app: FastAPI) -> None:
         `extracted_at`. The body is optional."""
         body = body or ReportRequest()
         return request.app.state.container.service.extract_report(
-            report_id, body.dry_run, body.overwrite)
+            report_id, body.dry_run, body.overwrite, body.mode)
 
     @app.post("/batch", response_model=BatchOut, tags=["extract"],
               summary="Extract the next unprocessed rows")
@@ -145,11 +147,14 @@ def _routes(app: FastAPI) -> None:
         """Rows with content and no `extracted_at` (all rows with `reprocess`),
         oldest `insert_time` first, up to `limit`. Rows run
         `RHX_LLM_MAX_CONCURRENCY` at a time. A failed row is listed with its
-        error and not written; the response is still 200. Synchronous: size
-        `limit` to your HTTP client's timeout."""
+        error and not written; the response is still 200. With `mode` auto
+        (default) most rows are settled by rules without the model; `mode`
+        rules never calls it and leaves rows that need it pending
+        (`deferred`). Synchronous: size `limit` to your HTTP client's timeout."""
         body = body or BatchRequest()
         return request.app.state.container.service.run_batch(
-            body.limit, body.since, body.until, body.reprocess, body.dry_run, body.overwrite)
+            body.limit, body.since, body.until, body.reprocess, body.dry_run, body.overwrite,
+            body.mode)
 
 
 app = create_app()

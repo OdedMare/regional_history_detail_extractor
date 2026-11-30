@@ -6,9 +6,16 @@ event happened and **where** (grid coordinates and the place named in
 words), returns one JSON object per report, and writes the result back to
 the table: `event_time`, `geo` (PostGIS, SRID 4326) and the full JSON.
 
+**Rules first, the model only when needed.** Cheap rules settle most
+reports with no model call: on the sample of 4,370 real reports, 97.5%.
+The model is called only for what the rules cannot settle (a relative time
+such as "אמש", several clocks, coordinate-like text the scan did not read),
+and the result says which path was taken and why.
+
 > שירות שמחלץ מדיווחים מבצעיים את זמן האירוע (גם משעה ותאריך, גם מביטויים
 > כמו "אמש" ו"לפני כשעה") ואת הנ"צ (UTM מלא ומקוצר, רשת ישראל, מעלות),
-> מחזיר JSON לכל דיווח וכותב `event_time` ו-`geo` בחזרה לטבלה.
+> מחזיר JSON לכל דיווח וכותב `event_time` ו-`geo` בחזרה לטבלה. קודם חוקים
+> זולים; המודל נקרא רק כשהם לא מספיקים.
 
 It is built on the same stack and connection code as **PakashAgent**:
 `psycopg` 3 with `psycopg_pool`, the `openai` SDK against any
@@ -40,23 +47,31 @@ content     *שומרון-* ז.א בשעה 20:30 סמוך ליצהר, נ.צ 7141
 insert_time 2025-01-23 21:00
 ```
 
-Output (abridged):
+Output (abridged). One clock and a coordinate the scan reads: the rules
+settle it, and the model is not called:
 
 ```json
 {
   "id": 1,
   "event_time": "2025-01-23T20:30",
-  "time": {"source": "text", "expression": "בשעה 20:30", "precision": "minute"},
+  "time": {"source": "text_clock", "expression": "בשעה 20:30", "precision": "minute"},
   "location": {
     "coordinates": [{"raw": "714103/594828", "grid": "UTM36N_SHORT",
-                     "lat": 32.470077, "lon": 35.278156}],
+                     "lat": 32.470077, "lon": 35.278156, "area": "core"}],
     "geo_wkt": "POINT(35.2781560 32.4700770)",
-    "location_text": "סמוך ליצהר"
+    "location_text": null
   },
+  "method": "rules",
+  "escalated_because": [],
+  "needs_model": false,
   "warnings": [],
   "saved": true
 }
 ```
+
+A report with "אמש" instead goes to the model: `"method": "model"`,
+`"escalated_because": [{"code": "relative_time", "evidence": "אמש"}]`, and
+`location_text` and `reasoning` are filled.
 
 The table afterwards: `event_time = 2025-01-23 20:30`,
 `geo = POINT(35.278156 32.470077)` (SRID 4326), `extraction = {…}`,
@@ -64,14 +79,17 @@ The table afterwards: `event_time = 2025-01-23 20:30`,
 
 ```mermaid
 flowchart LR
-    T[(temp_data_store)] -->|content, insert_time| E[DetailExtractor]
+    T[(temp_data_store)] -->|content, insert_time| RU[rules/<br/>clock, time words,<br/>coordinate scan + hints]
+    RU -->|nothing doubtful| R[JSON result<br/>method: rules]
+    RU -->|escalated_because| E[DetailExtractor<br/>model path]
     E -->|prompt + anchor| M[LLM<br/>OpenAI-compatible]
     M -->|event_time, coordinates,<br/>location_text| E
     E --> TR[TimeResolver<br/>window check, fallbacks]
     E --> C[coordinates/ + model_coordinates.py<br/>check, convert, choose]
-    TR --> R[JSON result]
-    C --> R
+    TR --> R2[JSON result<br/>method: model]
+    C --> R2
     R -->|event_time, geo,<br/>extraction, extracted_at| T
+    R2 --> T
 ```
 
 ---
@@ -150,15 +168,19 @@ What it shows:
 - **מה נזרק.** The warnings.
 - **תהליך המחשבה.**
   1. The anchor.
-  2. What the model understood: its own explanation, its internal thinking
-     if the server returns it, the raw reply before any check, the model,
-     the output mode, tokens and seconds.
-  3. The time checks, each marked ✓ / ✗ / ←.
-  4. Every coordinate: found by the scan or by the model, kept or dropped
+  2. Rules or model, and why (each reason with the words that caused it).
+  3. What the model understood, if it was called: its own explanation, its
+     internal thinking if the server returns it, the raw reply before any
+     check, the model, the output mode, tokens and seconds.
+  4. The time checks, each marked ✓ / ✗ / ←.
+  5. Every coordinate: found by the scan or by the model, kept or dropped
      and why, and a table of every grid reading tried, with the chosen one
      marked.
-  5. The exact prompt.
+  6. The exact prompt, when the model was called.
 - **The JSON** the service returns, as it would be stored.
+- **The mode** (אוטומטי / חוקים בלבד / מודל תמיד) and a banner saying
+  which path settled the report: "חולץ בחוקים, בלי מודל", "חולץ במודל"
+  with the reasons, or, under rules only, that the report needs the model.
 
 Light and dark follow the system and can be toggled. The dot in the header
 is the service's `/health`: green means the service and database are up,
@@ -222,9 +244,13 @@ because the deployment's model servers use internal certificates.
 | Method | Path | Does |
 |---|---|---|
 | `GET` | `/health` | Database reachable? Which model? |
-| `POST` | `/extract` | Free text in, JSON out. Touches no table |
-| `POST` | `/reports/{id}/extract` | One row: extract and write back (`dry_run`, `overwrite`) |
-| `POST` | `/batch` | Next unprocessed rows: extract and write back (`limit`, `since`, `until`, `reprocess`, `dry_run`, `overwrite`) |
+| `POST` | `/extract` | Free text in, JSON out. Touches no table (`mode`, `trace`) |
+| `POST` | `/reports/{id}/extract` | One row: extract and write back (`mode`, `dry_run`, `overwrite`) |
+| `POST` | `/batch` | Next unprocessed rows: extract and write back (`mode`, `limit`, `since`, `until`, `reprocess`, `dry_run`, `overwrite`); counts `by_rules`, `by_model`, `deferred` |
+
+Every extraction takes `mode`: `auto` (default: rules first, the model when
+needed), `rules` (never the model; a report that needs it is not written and
+stays pending), or `model` (always the model).
 
 Every field, status code and example is in [`docs/API.md`](docs/API.md).
 The OpenAPI schema is served at `/openapi.json` and committed as
@@ -234,12 +260,50 @@ The OpenAPI schema is served at `/openapi.json` and committed as
 
 ## How extraction works
 
-**The model reads the Hebrew; code decides what to believe.** The model
-(prompt: [`app/bl/prompts/extract.md`](app/bl/prompts/extract.md)) returns
-an event time, the coordinate strings it sees, and the place in words.
-Then:
+### Rules first, the model when needed
 
-### Time
+`app/bl/rules/` runs on every report and calls no model. It settles:
+
+| In the report | Result |
+|---|---|
+| No time words at all (most reports) | `event_time = insert_time`, `source: "insert_time"` |
+| Exactly one distinct clock (`בשעה 20:30`, `בשעה 2030`, `20:30`) | that clock on the anchor's day, or the day before if later than the anchor; `source: "text_clock"` |
+| Coordinates the regex scan reads | as on the model path (same `coordinates/` code) |
+
+It sends the report to the model, recording each reason in
+`escalated_because`, when it finds:
+
+| `code` | When | Example `evidence` |
+|---|---|---|
+| `relative_time` | a relative or part-of-day expression, a date, a weekday, a clock in words | `אמש`, `לפני כשעה`, `בשעות ה`, `23.01`, `ביום שני`, `מחר` |
+| `several_clocks` | more than one distinct clock: which one is the event is a judgement | `בשעה 20:30, בשעה 21:15` |
+| `coordinate_hint` | coordinate-like text the scan did not read: 6–7 digits, `°`, a standalone `נ"צ`/`נקודת ציון`, `N36`/`36N`/`UTM`/`ITM`, decimal degrees | `33°16'48"N` |
+| `ambiguous_coordinate` | a coordinate the scan read, but with another reading in an area | `219000/626000` |
+| `forced` | `mode: "model"` | `mode=model` |
+
+The time vocabulary is deliberately wide (`TIME_WORDS` in
+`app/bl/rules/time_rules.py`): a false alarm costs one model call, a miss
+writes `insert_time` for an event that happened at another time.
+Abbreviations that contain נ"צ (`תמנ"צ`, `טנ"צ`) and words like `נציג`
+are not coordinate hints.
+
+On the rules path `location_text` and `reasoning` are null: the place in
+words needs the model. On the sample of 4,370 real reports:
+
+| | Reports |
+|---|---|
+| Settled by rules | 4,262 (97.5%): 4,181 with no time words, 81 with one clock |
+| Sent to the model | 108: 96 relative time, 12 several clocks |
+
+**Modes.** `auto` is the above. `rules` never calls the model: a report
+that needs it comes back with `needs_model: true` and is **not written**,
+so it stays pending, and no fallback time enters the table. `model` always
+calls the model (the behaviour before this path existed).
+
+**A model failure** writes nothing for that row (R10); rows the rules
+settle are still written, so a batch keeps going while the model is down.
+
+### Time (on the model path)
 
 The model resolves every kind of expression against the report's
 `insert_time` (given to it with the Hebrew weekday):
@@ -403,6 +467,16 @@ and drop their own schema, `rhx_test_regional_history`:
 RHX_TEST_DATABASE_URL=postgresql://postgres@localhost:5432/postgres python -m pytest -q tests/test_postgres.py
 ```
 
+After changing `TIME_WORDS` or a coordinate hint, measure the rules on a
+WhatsApp export (local file, never committed; no model, no database):
+
+```bash
+python -m app.measure_rules path/to/export.txt
+```
+
+It prints the share settled by rules, the escalation reasons, and a sample
+of reports settled with `insert_time` to read for missed time words.
+
 After changing a route or a contract, regenerate the committed schema (a
 test fails until you do):
 
@@ -419,8 +493,12 @@ app/
   config.py               Settings (RHX_ env, .env)
   errors.py               Hebrew errors with HTTP status
   export_openapi.py       writes docs/openapi.json
+  measure_rules.py        how much the rules settle, on a WhatsApp export
   bl/                     decisions, no SQL, no HTTP
-    extractor.py          one report → result (model + checks)
+    extractor.py          one report → result: rules, then the model if needed (mode)
+    rules/                the cheap path: time rules, coordinate hints, escalation. No model
+    clock.py              explicit clocks, shared by the rules and the model path
+    model_schema.py       the JSON shape the model is asked for; loads the prompt
     coordinates/          areas, grids (pyproj), choice, regex scan. No model
     model_coordinates.py  the model's coordinate parts, checked and converted
     coordinate_selection.py  scan + model's coordinates together, with trace steps
@@ -448,8 +526,12 @@ Each directory has a `CLAUDE.md` with its rules.
 - **Draining the table:** call `/batch` repeatedly; stop when `succeeded`
   is `0` (failing rows are selected again every time). There is a loop in
   [`docs/API.md`](docs/API.md#post-batch).
-- **Throughput:** one model call per report. Concurrency is
-  `RHX_LLM_MAX_CONCURRENCY`; keep `RHX_DATABASE_POOL_SIZE` above it.
+- **Throughput:** most reports need no model call (`by_rules` in the batch
+  response); the rest make one each, `RHX_LLM_MAX_CONCURRENCY` at a time.
+  Keep `RHX_DATABASE_POOL_SIZE` above it.
+- **Cheap backfill:** run `/batch` with `"mode": "rules"` first, so
+  everything the rules settle is written at once without the model, then
+  with `"mode": "auto"` for what is left (`deferred`).
 - **After changing the prompt or model:** re-run with
   `{"reprocess": true, "overwrite": true}`, ideally on a date range first,
   with `dry_run`.
@@ -457,8 +539,8 @@ Each directory has a `CLAUDE.md` with its rules.
   tokens, retries, seconds); `rhx.reports` writes one line per failed row.
   Report text is never logged.
 - **Quality checks:** the SQL in [`docs/API.md`](docs/API.md#what-is-written-back)
-  finds rows whose time is only `insert_time`, rows with warnings, and
-  places without coordinates.
+  finds rows whose time is only `insert_time`, rows with warnings, places
+  without coordinates, and how many rows each path settled.
 
 ---
 
@@ -466,6 +548,12 @@ Each directory has a `CLAUDE.md` with its rules.
 
 - **No geocoding.** Place names are returned as text; `geo` is set only
   from coordinates written in the report.
+- **No place name on the rules path.** `location_text` is filled only when
+  the model is called.
+- **A time word the rules do not know is a silent miss**: the report gets
+  `insert_time` without escalating. The vocabulary (`TIME_WORDS`) was
+  checked against the sample; add a word there, with a test, when one
+  turns up.
 - **One event time per report.** A report covering several events gets the
   first event's time.
 - **MGRS** (`36R YA 12345 67890`) is not converted.

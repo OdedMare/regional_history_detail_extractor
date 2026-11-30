@@ -20,6 +20,12 @@ _AREA_DOC = ("core: Israel, Judea and Samaria, Gaza. extended: Lebanon, Syria, J
              "Egypt (country boxes, not borders).")
 TimeSource = Literal["text", "text_clock", "insert_time", "none"]
 Precision = Literal["minute", "hour", "part_of_day", "day", "unknown"]
+Mode = Literal["auto", "rules", "model"]
+_MODE_DOC = ("auto: rules first, the model only when they cannot settle the report. "
+             "rules: never the model; a report that needs it is not written. "
+             "model: the model always.")
+EscalationCode = Literal["relative_time", "several_clocks", "coordinate_hint",
+                         "ambiguous_coordinate", "forced"]
 
 _REPORT = "*שומרון-* ז.א בשעה 20:30 סמוך ליצהר, נ.צ 714103/594828, א.נ.א.נ."
 
@@ -40,6 +46,7 @@ class ExtractRequest(BaseModel):
     )
     trace: bool = Field(False, description="Also return `trace`: the prompt, the model "
                                            "call and every decision step (for the UI).")
+    mode: Mode = Field("auto", description=_MODE_DOC)
 
 
 class ReportRequest(BaseModel):
@@ -50,6 +57,7 @@ class ReportRequest(BaseModel):
         False, description="Replace an existing event_time / geo. Without it only "
                            "empty columns are filled. No coordinates never clears geo.",
     )
+    mode: Mode = Field("auto", description=_MODE_DOC)
 
 
 class BatchRequest(BaseModel):
@@ -64,6 +72,7 @@ class BatchRequest(BaseModel):
     reprocess: bool = Field(False, description="Include rows already processed (extracted_at set).")
     dry_run: bool = Field(False, description="Extract and return, write nothing.")
     overwrite: bool = Field(False, description="As in ReportRequest.")
+    mode: Mode = Field("auto", description=_MODE_DOC)
 
 
 # --- Responses --------------------------------------------------------------
@@ -101,6 +110,15 @@ class TimeOut(BaseModel):
     warnings: List[str] = Field(default_factory=list)
 
 
+class EscalationOut(BaseModel):
+    code: EscalationCode = Field(
+        description="relative_time: a time the rules do not resolve. several_clocks: more "
+                    "than one distinct clock. coordinate_hint: coordinate-like text the scan "
+                    "did not read. ambiguous_coordinate: a coordinate with another reading "
+                    "in an area. forced: mode=model.")
+    evidence: str = Field(description="The words that caused it.")
+
+
 class ExtractionOut(BaseModel):
     content: str
     insert_time: Optional[str] = Field(description="The anchor used, local ISO.")
@@ -109,7 +127,15 @@ class ExtractionOut(BaseModel):
     location: LocationOut
     reasoning: Optional[str] = Field(
         None, description="The model's own short explanation, in Hebrew, of how it "
-                          "read the time and the place.")
+                          "read the time and the place. Null on the rules path.")
+    method: Literal["rules", "model"] = Field(
+        description="rules: settled without the model (location_text is then null). "
+                    "model: the model was called.")
+    escalated_because: List[EscalationOut] = Field(
+        description="Why the model was (or, with mode=rules, would have been) called. "
+                    "Empty when the rules were enough.")
+    needs_model: bool = Field(
+        description="mode=rules only: the report needs the model, so it is not written.")
     warnings: List[str] = Field(description="Everything rejected or doubtful, in English.")
 
 
@@ -149,10 +175,11 @@ class ModelCallOut(BaseModel):
 
 
 class TraceOut(BaseModel):
-    anchor: str = Field(description="The insert_time line the model was given.")
-    system_prompt: str
-    user_turn: str
-    model: ModelCallOut
+    anchor: str = Field(description="The insert_time line (given to the model, if called).")
+    decision: List[str] = Field(description="Rules or model, and why, in Hebrew.")
+    system_prompt: Optional[str] = Field(None, description="Null when the model was not called.")
+    user_turn: Optional[str] = None
+    model: Optional[ModelCallOut] = Field(None, description="Null when the model was not called.")
     time_steps: List[str] = Field(description="How the time was decided, in Hebrew, in order.")
     coordinate_steps: List[CoordinateStepOut]
 
@@ -165,7 +192,8 @@ class ReportOut(ExtractionOut):
     id: int
     reporter: Optional[str] = None
     origin_group: Optional[str] = None
-    saved: bool = Field(description="Whether the row was written (false on dry_run).")
+    saved: bool = Field(description="Whether the row was written (false on dry_run, "
+                                    "and when needs_model).")
 
 
 class ReportErrorOut(BaseModel):
@@ -177,6 +205,10 @@ class BatchOut(BaseModel):
     selected: int = Field(description="Rows picked for this batch.")
     succeeded: int
     failed: int
+    deferred: int = Field(description="mode=rules: rows that need the model; not written, "
+                                      "still pending.")
+    by_rules: int = Field(description="Rows settled without the model.")
+    by_model: int = Field(description="Rows the model was called for.")
     dry_run: bool
     results: List[Union[ReportOut, ReportErrorOut]]
 

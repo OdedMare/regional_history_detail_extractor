@@ -1,6 +1,7 @@
 import { AlertTriangle, Braces } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
 import { MarkedReport } from "@/components/MarkedReport";
+import { MethodBanner } from "@/components/MethodBanner";
 import { PlaceCard } from "@/components/PlaceCard";
 import { Thinking } from "@/components/Thinking";
 import { TimeCard } from "@/components/TimeCard";
@@ -11,6 +12,7 @@ export function ResultView({ result }: { result: Extraction }) {
   const json = JSON.stringify(stored, null, 2);
   return (
     <>
+      <MethodBanner result={result} />
       <div className="summary">
         <TimeCard result={result} />
         <PlaceCard result={result} />

@@ -2,13 +2,15 @@
 
 import { Clock3, Sparkles, Wand2, X } from "lucide-react";
 import { useState } from "react";
+import { ModePicker } from "@/components/ModePicker";
 import { nowLocal } from "@/lib/labels";
 import { SAMPLES } from "@/lib/samples";
 import { parsePasted } from "@/lib/whatsapp";
+import type { Mode } from "@/types";
 
 interface Props {
   busy: boolean;
-  onSubmit: (content: string, insertTime: string | null) => void;
+  onSubmit: (content: string, insertTime: string | null, mode: Mode) => void;
 }
 
 export function ReportForm({ busy, onSubmit }: Props) {
@@ -16,6 +18,7 @@ export function ReportForm({ busy, onSubmit }: Props) {
   const [insertTime, setInsertTime] = useState("");
   const [timeTouched, setTimeTouched] = useState(false);
   const [sample, setSample] = useState(0);
+  const [mode, setMode] = useState<Mode>("auto");
   const pasted = parsePasted(text);
 
   function change(value: string) {
@@ -27,7 +30,7 @@ export function ReportForm({ busy, onSubmit }: Props) {
 
   function submit() {
     if (!pasted.content.trim() || busy) return;
-    onSubmit(pasted.content, insertTime || null);
+    onSubmit(pasted.content, insertTime || null, mode);
   }
 
   function loadSample() {
@@ -84,6 +87,8 @@ export function ReportForm({ busy, onSubmit }: Props) {
         </div>
         <span className="hint">ריק = עכשיו. &quot;אמש&quot; ו&quot;לפני כשעה&quot; נמדדים מהזמן הזה.</span>
       </div>
+
+      <ModePicker value={mode} onChange={setMode} />
 
       <div className="actions">
         <button type="submit" className="primary-button" disabled={busy || !pasted.content.trim()}>

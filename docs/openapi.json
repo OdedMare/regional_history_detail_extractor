@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "regional_history_detail_extractor",
-    "description": "\nExtracts **when** and **where** from Hebrew operational reports in\n`regional_history.temp_data_store`: the event time (resolved against the\nreport's `insert_time`) and every grid coordinate (UTM 36N full or shortened,\nITM, WGS84), converted to WGS84 and written back as `geo` (SRID 4326).\n\nThe model reads the Hebrew; code checks what it returns. Full reference:\n`docs/API.md` in the repository.\n",
+    "description": "\nExtracts **when** and **where** -- by rules first, by the model only when\nthe rules cannot settle a report -- from Hebrew operational reports in\n`regional_history.temp_data_store`: the event time (resolved against the\nreport's `insert_time`) and every grid coordinate (UTM 36N full or shortened,\nITM, WGS84), converted to WGS84 and written back as `geo` (SRID 4326).\n\nThe model reads the Hebrew; code checks what it returns. Full reference:\n`docs/API.md` in the repository.\n",
     "version": "0.1.0"
   },
   "paths": {
@@ -34,7 +34,7 @@
           "extract"
         ],
         "summary": "Extract from free text (no database)",
-        "description": "Runs the extraction on any text. Reads and writes nothing, so it is\nthe place to try a report or a prompt change. With `trace: true` the\nresponse also says how every value was reached (the UI uses this).",
+        "description": "Runs the extraction on any text. Reads and writes nothing, so it is\nthe place to try a report or a prompt change. `mode` picks rules\nfirst (auto), rules only, or the model always. With `trace: true`\nthe response also says how every value was reached (the UI uses this).",
         "operationId": "extract_extract_post",
         "requestBody": {
           "content": {
@@ -166,7 +166,7 @@
           "extract"
         ],
         "summary": "Extract the next unprocessed rows",
-        "description": "Rows with content and no `extracted_at` (all rows with `reprocess`),\noldest `insert_time` first, up to `limit`. Rows run\n`RHX_LLM_MAX_CONCURRENCY` at a time. A failed row is listed with its\nerror and not written; the response is still 200. Synchronous: size\n`limit` to your HTTP client's timeout.",
+        "description": "Rows with content and no `extracted_at` (all rows with `reprocess`),\noldest `insert_time` first, up to `limit`. Rows run\n`RHX_LLM_MAX_CONCURRENCY` at a time. A failed row is listed with its\nerror and not written; the response is still 200. With `mode` auto\n(default) most rows are settled by rules without the model; `mode`\nrules never calls it and leaves rows that need it pending\n(`deferred`). Synchronous: size `limit` to your HTTP client's timeout.",
         "operationId": "batch_batch_post",
         "requestBody": {
           "content": {
@@ -227,6 +227,21 @@
             "type": "integer",
             "title": "Failed"
           },
+          "deferred": {
+            "type": "integer",
+            "title": "Deferred",
+            "description": "mode=rules: rows that need the model; not written, still pending."
+          },
+          "by_rules": {
+            "type": "integer",
+            "title": "By Rules",
+            "description": "Rows settled without the model."
+          },
+          "by_model": {
+            "type": "integer",
+            "title": "By Model",
+            "description": "Rows the model was called for."
+          },
           "dry_run": {
             "type": "boolean",
             "title": "Dry Run"
@@ -251,6 +266,9 @@
           "selected",
           "succeeded",
           "failed",
+          "deferred",
+          "by_rules",
+          "by_model",
           "dry_run",
           "results"
         ],
@@ -309,6 +327,17 @@
             "title": "Overwrite",
             "description": "As in ReportRequest.",
             "default": false
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "rules",
+              "model"
+            ],
+            "title": "Mode",
+            "description": "auto: rules first, the model only when they cannot settle the report. rules: never the model; a report that needs it is not written. model: the model always.",
+            "default": "auto"
           }
         },
         "type": "object",
@@ -456,6 +485,33 @@
         ],
         "title": "ErrorOut"
       },
+      "EscalationOut": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "relative_time",
+              "several_clocks",
+              "coordinate_hint",
+              "ambiguous_coordinate",
+              "forced"
+            ],
+            "title": "Code",
+            "description": "relative_time: a time the rules do not resolve. several_clocks: more than one distinct clock. coordinate_hint: coordinate-like text the scan did not read. ambiguous_coordinate: a coordinate with another reading in an area. forced: mode=model."
+          },
+          "evidence": {
+            "type": "string",
+            "title": "Evidence",
+            "description": "The words that caused it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "evidence"
+        ],
+        "title": "EscalationOut"
+      },
       "ExtractRequest": {
         "properties": {
           "content": {
@@ -482,6 +538,17 @@
             "title": "Trace",
             "description": "Also return `trace`: the prompt, the model call and every decision step (for the UI).",
             "default": false
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "rules",
+              "model"
+            ],
+            "title": "Mode",
+            "description": "auto: rules first, the model only when they cannot settle the report. rules: never the model; a report that needs it is not written. model: the model always.",
+            "default": "auto"
           }
         },
         "type": "object",
@@ -542,7 +609,29 @@
               }
             ],
             "title": "Reasoning",
-            "description": "The model's own short explanation, in Hebrew, of how it read the time and the place."
+            "description": "The model's own short explanation, in Hebrew, of how it read the time and the place. Null on the rules path."
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "rules",
+              "model"
+            ],
+            "title": "Method",
+            "description": "rules: settled without the model (location_text is then null). model: the model was called."
+          },
+          "escalated_because": {
+            "items": {
+              "$ref": "#/components/schemas/EscalationOut"
+            },
+            "type": "array",
+            "title": "Escalated Because",
+            "description": "Why the model was (or, with mode=rules, would have been) called. Empty when the rules were enough."
+          },
+          "needs_model": {
+            "type": "boolean",
+            "title": "Needs Model",
+            "description": "mode=rules only: the report needs the model, so it is not written."
           },
           "warnings": {
             "items": {
@@ -571,6 +660,9 @@
           "event_time",
           "time",
           "location",
+          "method",
+          "escalated_because",
+          "needs_model",
           "warnings"
         ],
         "title": "ExtractTextOut"
@@ -865,7 +957,29 @@
               }
             ],
             "title": "Reasoning",
-            "description": "The model's own short explanation, in Hebrew, of how it read the time and the place."
+            "description": "The model's own short explanation, in Hebrew, of how it read the time and the place. Null on the rules path."
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "rules",
+              "model"
+            ],
+            "title": "Method",
+            "description": "rules: settled without the model (location_text is then null). model: the model was called."
+          },
+          "escalated_because": {
+            "items": {
+              "$ref": "#/components/schemas/EscalationOut"
+            },
+            "type": "array",
+            "title": "Escalated Because",
+            "description": "Why the model was (or, with mode=rules, would have been) called. Empty when the rules were enough."
+          },
+          "needs_model": {
+            "type": "boolean",
+            "title": "Needs Model",
+            "description": "mode=rules only: the report needs the model, so it is not written."
           },
           "warnings": {
             "items": {
@@ -904,7 +1018,7 @@
           "saved": {
             "type": "boolean",
             "title": "Saved",
-            "description": "Whether the row was written (false on dry_run)."
+            "description": "Whether the row was written (false on dry_run, and when needs_model)."
           }
         },
         "type": "object",
@@ -914,6 +1028,9 @@
           "event_time",
           "time",
           "location",
+          "method",
+          "escalated_because",
+          "needs_model",
           "warnings",
           "id",
           "saved"
@@ -933,6 +1050,17 @@
             "title": "Overwrite",
             "description": "Replace an existing event_time / geo. Without it only empty columns are filled. No coordinates never clears geo.",
             "default": false
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "rules",
+              "model"
+            ],
+            "title": "Mode",
+            "description": "auto: rules first, the model only when they cannot settle the report. rules: never the model; a report that needs it is not written. model: the model always.",
+            "default": "auto"
           }
         },
         "type": "object",
@@ -1014,18 +1142,49 @@
           "anchor": {
             "type": "string",
             "title": "Anchor",
-            "description": "The insert_time line the model was given."
+            "description": "The insert_time line (given to the model, if called)."
+          },
+          "decision": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Decision",
+            "description": "Rules or model, and why, in Hebrew."
           },
           "system_prompt": {
-            "type": "string",
-            "title": "System Prompt"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System Prompt",
+            "description": "Null when the model was not called."
           },
           "user_turn": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "User Turn"
           },
           "model": {
-            "$ref": "#/components/schemas/ModelCallOut"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelCallOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the model was not called."
           },
           "time_steps": {
             "items": {
@@ -1046,9 +1205,7 @@
         "type": "object",
         "required": [
           "anchor",
-          "system_prompt",
-          "user_turn",
-          "model",
+          "decision",
           "time_steps",
           "coordinate_steps"
         ],

@@ -10,8 +10,9 @@ REPORT = ("*מנשה התקפי*\nבמהלך מבצע חטיבתי 'חומת ב�
 
 
 def _extract(reply, content=REPORT, anchor=ANCHOR):
+    """The model path, forced: these tests are about checking the model's reply."""
     llm = FakeLLM(reply)
-    return DetailExtractor(llm, TimeResolver()).extract(content, anchor), llm
+    return DetailExtractor(llm, TimeResolver()).extract(content, anchor, mode="model"), llm
 
 
 def test_full_result_shape():
@@ -61,7 +62,7 @@ def test_reasoning_is_returned_and_trace_only_on_request():
 
 def test_trace_explains_every_decision():
     llm = FakeLLM({"event_time": "2024-01-01T10:00", "coordinates": ["714103/594828", "702818/3500548"]})
-    result = DetailExtractor(llm, TimeResolver()).extract(REPORT, ANCHOR, trace=True)
+    result = DetailExtractor(llm, TimeResolver()).extract(REPORT, ANCHOR, trace=True, mode="model")
     trace = result["trace"]
     assert trace["model"]["rung"] == "json_schema" and trace["model"]["reply"]["event_time"]
     assert trace["anchor"].startswith("insert_time: 2025-01-23T15:03")
@@ -83,10 +84,45 @@ def test_formats_only_the_model_reads():
         {"raw": "32°28'12.3\"N 35°16'41.4\"E", "system": "geo", "zone": None,
          "easting": None, "northing": None, "lat": "32°28'12.3\"N", "lon": "35°16'41.4\"E"},
     ]}
-    result = DetailExtractor(FakeLLM(reply), TimeResolver()).extract(content, ANCHOR, trace=True)
+    result = DetailExtractor(FakeLLM(reply), TimeResolver()).extract(content, ANCHOR, trace=True,
+                                                                       mode="model")
     grids = [c["grid"] for c in result["location"]["coordinates"]]
     assert grids == ["UTM36N", "WGS84"]
     assert all(c["area"] == "core" for c in result["location"]["coordinates"])
     steps = result["trace"]["coordinate_steps"]
     assert [s["source"] for s in steps] == ["model", "model"]
     assert all("פספסה" in s["note"] for s in steps)
+
+
+def test_auto_settles_simple_reports_without_the_model():
+    llm = FakeLLM({})
+    result = DetailExtractor(llm, TimeResolver()).extract(REPORT, ANCHOR, trace=True)
+    assert llm.calls == []
+    assert result["method"] == "rules" and result["escalated_because"] == []
+    assert result["location"]["location_text"] is None and result["reasoning"] is None
+    assert len(result["location"]["coordinates"]) == 2
+    assert result["trace"]["model"] is None and result["trace"]["system_prompt"] is None
+
+
+def test_auto_calls_the_model_with_the_reasons():
+    llm = FakeLLM({"event_time": "2025-01-22T21:00", "time_expression": "אמש",
+                   "location_text": "סמוך ליצהר"})
+    result = DetailExtractor(llm, TimeResolver()).extract("אמש בוצע ז.א סמוך ליצהר", ANCHOR,
+                                                         trace=True)
+    assert len(llm.calls) == 1 and result["method"] == "model"
+    assert result["escalated_because"] == [{"code": "relative_time", "evidence": "אמש"}]
+    assert result["event_time"] == "2025-01-22T21:00"
+    assert result["trace"]["decision"][-1] == "← לכן המודל נקרא"
+
+
+def test_rules_mode_never_calls_the_model():
+    llm = FakeLLM({})
+    result = DetailExtractor(llm, TimeResolver()).extract("אמש בוצע ז.א", ANCHOR, mode="rules")
+    assert llm.calls == [] and result["needs_model"] is True and result["method"] == "rules"
+
+
+def test_model_mode_is_forced():
+    llm = FakeLLM({})
+    result = DetailExtractor(llm, TimeResolver()).extract("חזל\"ש", ANCHOR, mode="model")
+    assert len(llm.calls) == 1
+    assert result["escalated_because"] == [{"code": "forced", "evidence": "mode=model"}]

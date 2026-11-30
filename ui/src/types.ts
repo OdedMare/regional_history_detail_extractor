@@ -49,11 +49,21 @@ export interface ModelCall {
   reply: Record<string, unknown>;
 }
 
+export type Mode = "auto" | "rules" | "model";
+
+export interface Escalation {
+  code: "relative_time" | "several_clocks" | "coordinate_hint" | "ambiguous_coordinate" | "forced";
+  evidence: string;
+}
+
 export interface Trace {
   anchor: string;
-  system_prompt: string;
-  user_turn: string;
-  model: ModelCall;
+  /** Rules or model, and why, in Hebrew. */
+  decision: string[];
+  /** Null when the model was not called. */
+  system_prompt: string | null;
+  user_turn: string | null;
+  model: ModelCall | null;
   time_steps: string[];
   coordinate_steps: CoordinateStep[];
 }
@@ -75,6 +85,10 @@ export interface Extraction {
     location_text: string | null;
   };
   reasoning: string | null;
+  method: "rules" | "model";
+  escalated_because: Escalation[];
+  /** mode=rules only: the report needs the model. */
+  needs_model: boolean;
   warnings: string[];
   trace?: Trace | null;
 }

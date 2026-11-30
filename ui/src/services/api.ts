@@ -1,4 +1,4 @@
-import type { Extraction, Health } from "@/types";
+import type { Extraction, Health, Mode } from "@/types";
 
 /** Every call goes to /api/*, which next.config.ts proxies to the service. */
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -30,10 +30,10 @@ export function errorMessage(status: number, data: unknown): string {
 
 export const api = {
   health: () => request<Health>("/health"),
-  extract: (content: string, insertTime: string | null, signal?: AbortSignal) =>
+  extract: (content: string, insertTime: string | null, mode: Mode, signal?: AbortSignal) =>
     request<Extraction>("/extract", {
       method: "POST",
-      body: JSON.stringify({ content, insert_time: insertTime || null, trace: true }),
+      body: JSON.stringify({ content, insert_time: insertTime || null, trace: true, mode }),
       signal,
     }),
 };

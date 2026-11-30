@@ -20,14 +20,11 @@ from datetime import datetime, timedelta
 from typing import List, Optional
 from zoneinfo import ZoneInfo
 
+from app.bl.clock import find_clocks, on_anchor_day
+
 _PRECISION_HE = {"minute": "דקה", "hour": "שעה", "part_of_day": "חלק מהיום",
                  "day": "יום", "unknown": "לא ידוע"}
 PRECISIONS = ("minute", "hour", "part_of_day", "day", "unknown")
-# "בשעה 2030" / "בשעה 20:30" / a bare "20:30" (the colon required: a bare
-# "ב-1500" is as often metres as a time).
-_CLOCK = re.compile(
-    r"(?:(?:בשעה|בשעות|שעה)\s*(\d{1,2})[:.]?(\d{2})|(?<![\d.:])(\d{1,2}):(\d{2}))(?![\d:])"
-)
 _FORMATS = ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S",
             "%Y-%m-%d %H:%M", "%Y-%m-%d")
 
@@ -126,16 +123,8 @@ class TimeResolver:
     def _clock(self, content: str, anchor: Optional[datetime]):
         if anchor is None:
             return None
-        for match in _CLOCK.finditer(content or ""):
-            hour = int(match.group(1) or match.group(3))
-            minute = int(match.group(2) or match.group(4))
-            if hour > 23 or minute > 59:
-                continue
-            value = anchor.replace(hour=hour, minute=minute, second=0, microsecond=0)
-            if value > anchor + timedelta(hours=1):
-                value -= timedelta(days=1)
-            return value, match.group(0).strip()
-        return None
+        clocks = find_clocks(content)
+        return (on_anchor_day(clocks[0], anchor), clocks[0].text) if clocks else None
 
 
 def _iso(value: Optional[datetime]) -> Optional[str]:

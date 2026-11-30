@@ -7,7 +7,7 @@ import { ResultView } from "@/components/ResultView";
 import { Waiting } from "@/components/Waiting";
 import { EmptyState } from "@/components/EmptyState";
 import { api } from "@/services/api";
-import type { Extraction } from "@/types";
+import type { Extraction, Mode } from "@/types";
 
 type State =
   | { kind: "idle" }
@@ -19,13 +19,13 @@ export default function Page() {
   const [state, setState] = useState<State>({ kind: "idle" });
   const controller = useRef<AbortController | null>(null);
 
-  async function run(content: string, insertTime: string | null) {
+  async function run(content: string, insertTime: string | null, mode: Mode) {
     controller.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
     setState({ kind: "busy", started: Date.now() });
     try {
-      const result = await api.extract(content, insertTime, abort.signal);
+      const result = await api.extract(content, insertTime, mode, abort.signal);
       setState({ kind: "done", result });
     } catch (reason) {
       if (abort.signal.aborted) return;

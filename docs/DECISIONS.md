@@ -162,3 +162,26 @@ reports are from the core, so a tie goes there, but a zone the report
 writes (`37N`) is the report's own statement and beats a guess. The
 warning keeps a genuinely ambiguous pair visible instead of silently
 resolved.
+
+## R18 — Rules first; the model only when they cannot settle a report
+
+Every report goes through `app/bl/rules/` first, which calls no model. It
+settles a report with no time words (`insert_time`) or exactly one clock,
+and the coordinates the regex scan reads. It escalates, recording why in
+`escalated_because`, on a relative or part-of-day time, a date, a weekday,
+a clock in words, several clocks, coordinate-like text the scan did not
+read, or an ambiguous coordinate. The model then runs with the full prompt
+and every existing check. `mode` (`auto` / `rules` / `model`) chooses per
+request; `rules` never calls the model and does not write a report that
+needs it. On the rules path `location_text` is null.
+
+*Why:* the user asked to try cheaper means first. On 4,370 real reports,
+88% have no time words at all and most of the rest one clock: 97.5% need no
+model. Escalating on doubt rather than guessing keeps the quality of the
+model path where it matters: a relative time, several clocks or an
+unread notation is exactly what the rules would get wrong. The vocabulary
+leans wide on purpose — a false alarm costs one model call, a miss writes
+`insert_time` silently. A report that needs the model and does not get it is
+not written (as R10), so no provisional value enters the table. The place
+name in words is the one thing given up without the model; it was the
+user's choice to leave it empty rather than guess it with rules.

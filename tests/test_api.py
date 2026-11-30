@@ -13,7 +13,7 @@ from tests.fakes import FakeLLM
 ROWS = {
     1: {"id": 1, "content": "ז.א בשעה 20:30 נ.צ 714103/594828", "reporter": "r",
         "origin_group": "g", "insert_time": datetime(2025, 1, 23, 21, 0)},
-    2: {"id": 2, "content": "חזל\"ש", "reporter": "r", "origin_group": "g",
+    2: {"id": 2, "content": "אמש בוצע ז.א סמוך ליצהר", "reporter": "r", "origin_group": "g",
         "insert_time": datetime(2025, 1, 23, 22, 0)},
 }
 
@@ -86,13 +86,40 @@ def test_missing_report_is_404():
     assert response.status_code == 404 and "לא נמצא" in response.json()["detail"]
 
 
-def test_batch_reports_failures_without_saving():
+def test_model_down_rules_rows_still_written():
+    # Row 1 is settled by rules; row 2 ("אמש") needs the model, which is down.
     client, container = _client(FakeLLM(error=ModelError("המודל לא זמין")))
     with client:
         body = client.post("/batch", json={"limit": 10}).json()
-    assert body["selected"] == 2 and body["failed"] == 2
-    assert body["results"][0]["error"] == "המודל לא זמין"
-    assert container.repository.saved == []
+    assert body["selected"] == 2 and body["failed"] == 1
+    assert body["by_rules"] == 1 and body["by_model"] == 0
+    assert body["results"][0]["method"] == "rules" and body["results"][0]["saved"] is True
+    assert body["results"][1] == {"id": 2, "error": "המודל לא זמין"}
+    assert [saved[0] for saved in container.repository.saved] == [1]
+
+
+def test_batch_rules_only_defers_what_needs_the_model():
+    llm = FakeLLM({"event_time": "2025-01-22T21:00"})
+    client, container = _client(llm)
+    with client:
+        body = client.post("/batch", json={"limit": 10, "mode": "rules"}).json()
+    assert llm.calls == []
+    assert body["deferred"] == 1 and body["by_rules"] == 1
+    deferred = body["results"][1]
+    assert deferred["needs_model"] is True and deferred["saved"] is False
+    assert deferred["escalated_because"] == [{"code": "relative_time", "evidence": "אמש"}]
+    assert [saved[0] for saved in container.repository.saved] == [1]
+
+
+def test_batch_auto_calls_the_model_only_when_needed():
+    llm = FakeLLM({"event_time": "2025-01-22T21:00", "time_expression": "אמש"})
+    client, container = _client(llm)
+    with client:
+        body = client.post("/batch", json={"limit": 10}).json()
+    assert len(llm.calls) == 1
+    assert body["by_rules"] == 1 and body["by_model"] == 1
+    assert body["results"][1]["event_time"] == "2025-01-22T21:00"
+    assert len(container.repository.saved) == 2
 
 
 def test_health():
@@ -117,6 +144,8 @@ def test_extract_with_trace():
             "content": "נ.צ 714103/594828", "insert_time": "2025-01-23T15:03", "trace": True}).json()
     assert body["trace"]["coordinate_steps"][0]["kept"] is True
     assert body["trace"]["time_steps"]
+    assert body["method"] == "rules" and body["trace"]["model"] is None
+    assert "המודל לא נקרא" in body["trace"]["decision"][-1]
     with client:
         plain = client.post("/extract", json={"content": "נ.צ 714103/594828"}).json()
     assert plain.get("trace") is None

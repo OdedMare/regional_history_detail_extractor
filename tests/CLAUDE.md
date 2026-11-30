@@ -10,6 +10,7 @@ RHX_TEST_DATABASE_URL=postgresql://postgres@localhost:5432/postgres python -m py
 | `test_coordinates.py` | The regex scan: separators, written zones, areas, ambiguity warnings, non-coordinates, WKT | — |
 | `test_model_coordinates.py` | The model's coordinate parts: every notation, invented and completed digits dropped, a wrong system or zone corrected | — |
 | `test_time_resolver.py` | Window check, offsets, clock fallback, insert_time fallback | — |
+| `test_rules.py` | The rules path: no time words, one clock, every escalation (relative time, several clocks, coordinate hints, ambiguity), and the false positives that must not escalate (`תמנ"צ`, `נציג`, unit numbers) | — |
 | `test_extractor.py` | Model reply + checks: invented coordinates dropped, missed ones found | — |
 | `test_llm_client.py` | Ladder step-down and memory, parse retry, overflow, URL normalising | — |
 | `test_api.py` | Routes, status codes, dry_run, batch failures, `docs/openapi.json` freshness | — |
@@ -18,6 +19,9 @@ RHX_TEST_DATABASE_URL=postgresql://postgres@localhost:5432/postgres python -m py
 
 ## Rules
 
+- **Model-path tests say `mode="model"`.** The default `auto` settles a
+  simple report by rules and never calls the fake model, so a test about
+  checking the model's reply must force it.
 - **No test calls a real model.** Use `fakes.FakeLLM` (a fixed reply or an
   error) or the fake OpenAI client in `test_llm_client.py`.
 - **`test_postgres.py` owns its schema** (`rhx_test_regional_history`) and

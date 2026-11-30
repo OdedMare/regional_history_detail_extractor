@@ -9,7 +9,12 @@ export function PlaceCard({ result }: { result: Extraction }) {
     <article className="card fact">
       <h3><MapPin size={18} /> איפה</h3>
       <p className="fact-main">
-        <span className="fact-big place">{location.location_text ?? "לא צוין מקום"}</span>
+        <span className="fact-big place">
+          {location.location_text ?? (result.method === "rules" ? "—" : "לא צוין מקום")}
+        </span>
+        {!location.location_text && result.method === "rules" && (
+          <span className="fact-sub small">שם המקום במילים מחולץ רק במודל</span>
+        )}
       </p>
       {location.coordinates.length === 0 ? (
         <p className="muted small">אין נ״צ בדיווח, לכן geo יישאר ריק.</p>

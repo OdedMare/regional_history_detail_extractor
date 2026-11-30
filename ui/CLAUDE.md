@@ -1,7 +1,10 @@
 # UI (`ui/`)
 
 One page: paste a report, see its extraction and how it was reached. It
-calls `POST /extract` with `trace: true` and **never writes to the table**.
+calls `POST /extract` with `trace: true` and the chosen `mode` (auto /
+rules / model), and **never writes to the table**. A result from the rules
+path has no `model` in its trace: every model-only section must render
+without it.
 
 Next.js App Router, React 18, TypeScript, plain CSS: PakashAgent's
 `frontend/` stack, deliberately smaller (one page, no router, no state
@@ -22,9 +25,9 @@ npm run typecheck && npm run lint && npm run build
 | `src/types.ts` | The service's contracts, mirrored from `app/contracts.py` |
 | `src/lib/whatsapp.ts` | Reading a pasted WhatsApp export line: insert time, sender, content |
 | `src/lib/highlight.ts` | Splitting the report into marked and plain pieces |
-| `src/lib/labels.ts` | Hebrew for every code (grid, source, precision, rung), date format |
+| `src/lib/labels.ts` | Hebrew for every code (grid, area, source, precision, rung, mode, escalation reason), date format |
 | `src/lib/samples.ts` | The "דוגמה" reports |
-| `src/components/` | `ReportForm`, `ResultView` → `TimeCard`, `PlaceCard`, `MarkedReport`, `Thinking` → `CoordinateSteps`; `Header`, `Waiting`, `EmptyState`, `CopyButton` |
+| `src/components/` | `ReportForm` (with `ModePicker`), `ResultView` → `MethodBanner`, `TimeCard`, `PlaceCard`, `MarkedReport`, `Thinking` → `CoordinateSteps`; `Header`, `Waiting`, `EmptyState`, `CopyButton` |
 | `src/hooks/` | `useTheme` (as PakashAgent's), `useHealth` (`/health` every 30 s) |
 | `src/styles/tokens.css` | PakashAgent's tokens, trimmed; the one form-field rule |
 | `src/styles/app.css` | Everything else |

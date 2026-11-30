@@ -65,3 +65,17 @@ export function stepTone(step: string): "good" | "bad" | "result" | null {
   if (step.startsWith("←")) return "result";
   return null;
 }
+
+export const MODE: Record<string, { label: string; hint: string }> = {
+  auto: { label: "אוטומטי", hint: "חוקים קודם, מודל רק כשיש ספק" },
+  rules: { label: "חוקים בלבד", hint: "בלי מודל בכלל" },
+  model: { label: "מודל תמיד", hint: "כל דיווח עובר במודל" },
+};
+
+export const REASON: Record<string, string> = {
+  relative_time: "ביטוי זמן יחסי",
+  several_clocks: "כמה שעות שונות",
+  coordinate_hint: "טקסט שנראה כמו נ״צ ולא פוענח",
+  ambiguous_coordinate: "נ״צ דו-משמעי",
+  forced: "התבקש מודל",
+};
