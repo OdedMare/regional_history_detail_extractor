@@ -16,12 +16,14 @@ const IOS = /^\s*\[(\d{1,2})[./](\d{1,2})[./](\d{2,4}),?\s+(\d{1,2}):(\d{2})(?::
 const LINE_START = /^\s*\[?\d{1,2}[./]\d{1,2}[./]\d{2,4},?\s+\d{1,2}:\d{2}/gmu;
 // Bidi marks and isolates WhatsApp wraps phone numbers in.
 const INVISIBLE = /[‎‏‪-‮⁦-⁩]/gu;
-const EDITED = /\s*<ההודעה נערכה>\s*$/u;
+const EDITED = /[\s\u200e\u200f]*<(?:ההודעה נערכה|This message was edited)>\s*$/u;
 
-export function parsePasted(text: string): PastedReport {
+export function parsePasted(pasted: string): PastedReport {
+  // An iOS line can start with a direction mark before "[".
+  const text = pasted.replace(/^[\s‎‏]+/u, "");
   const messages = (text.match(LINE_START) ?? []).length;
   const match = ANDROID.exec(text) ?? IOS.exec(text);
-  if (!match) return { content: text, insertTime: null, sender: null, messages };
+  if (!match) return { content: pasted, insertTime: null, sender: null, messages };
   const [whole, day, month, rawYear, hour, minute, sender] = match;
   const year = rawYear.length === 2 ? `20${rawYear}` : rawYear;
   const insertTime = `${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${minute}`;

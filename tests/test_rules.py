@@ -93,3 +93,51 @@ def test_hint_evidence_shows_the_words():
 
 def test_time_words_regex_is_exported():
     assert time_rules.TIME_WORDS.search("אמש")
+
+
+# -- a stated date with one clock (R19) ---------------------------------------
+
+FORM = "*דיווח זיהוי*\nתאריך זיהוי -%s\nשעה - %s\nאיפה זיהה (ק.ד) - 224\nתיאור- 4 אנשים הולכים על השלוחה"
+
+
+def test_form_date_and_clock_are_settled_by_rules():
+    result = rules.run(FORM % ("21/9/23", "15:30"), datetime(2023, 9, 21, 16, 11))
+    assert result.escalations == []
+    assert result.time.value == datetime(2023, 9, 21, 15, 30)
+    assert result.time.source == "text_clock" and result.time.expression == "21/9/23 15:30"
+
+
+def test_a_report_sent_the_next_day_keeps_its_stated_date():
+    # Sent on 29/09 about 28/9: the anchor's day would be wrong.
+    result = rules.run(FORM % ("28/9/23", "16:17"), datetime(2023, 9, 29, 16, 51))
+    assert result.escalations == [] and result.time.value == datetime(2023, 9, 28, 16, 17)
+
+
+def test_stated_date_forms():
+    anchor = datetime(2023, 10, 6, 16, 9)
+    for written in ("6/10", "06/10/23", "6.10.2023", "06.10.23"):
+        result = rules.run(FORM % (written, "16:07"), anchor)
+        assert result.escalations == [], written
+        assert result.time.value == datetime(2023, 10, 6, 16, 7), written
+
+
+def test_a_bare_date_without_year_or_label_still_escalates():
+    assert "relative_time" in _codes("ב-23.01 בשעה 12:00 ז.א")
+
+
+def test_stated_date_out_of_window_escalates():
+    assert "relative_time" in [e.code for e in rules.run(FORM % ("1/1/23", "15:30"),
+                                                          datetime(2023, 9, 21, 16, 11)).escalations]
+
+
+def test_stated_date_with_other_time_words_or_clocks_escalates():
+    anchor = datetime(2023, 10, 8, 16, 51)
+    assert "relative_time" in [e.code for e in rules.run(
+        FORM % ("8/10", "16:17") + " מתחילת היום", anchor).escalations]
+    assert "several_clocks" in [e.code for e in rules.run(
+        FORM % ("8/10", "16:17") + " ושוב ב-17:40", anchor).escalations]
+
+
+def test_two_stated_dates_escalate():
+    text = "תאריך זיהוי - 5/10/23 שעה - 08:39, וגם 6/10/23"
+    assert "relative_time" in [e.code for e in rules.run(text, datetime(2023, 10, 6, 9)).escalations]

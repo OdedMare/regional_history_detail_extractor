@@ -103,7 +103,8 @@ class TimeOut(BaseModel):
     value: Optional[str] = Field(description="Local ISO time, minute precision.")
     source: TimeSource = Field(
         description="text: the model's reading, checked. text_clock: an explicit "
-                    "\"בשעה HH:MM\" (model gave nothing usable). insert_time: no time "
+                    "\"בשעה HH:MM\" (by the rules, or when the model gave nothing usable), "
+                    "on a stated date when the report gives one (R19). insert_time: no time "
                     "in the report. none: no time and no insert_time.")
     expression: Optional[str] = Field(description="The words in the report that were read.")
     precision: Precision = Field(description="How exact the value is.")

@@ -185,3 +185,24 @@ leans wide on purpose — a false alarm costs one model call, a miss writes
 not written (as R10), so no provisional value enters the table. The place
 name in words is the one thing given up without the model; it was the
 user's choice to leave it empty rather than guess it with rules.
+
+## R19 — A stated date with one clock is settled by the rules
+
+The rules settle a report with exactly one stated date and exactly one
+clock, and no other time words: the event is that clock on that date
+(`source: "text_clock"`, precision `minute`). A stated date is a d/m date
+with a year (`21/9/23`, `01.10.23`, `6.10.2023`) or one right after the
+word תאריך (`תאריך זיהוי - 6/10`); with no year it is the anchor's year,
+or the year before if that would be after the anchor. The value must lie
+in the window around the anchor (14 days before, 24 hours after), or the
+report escalates. Two dates, a date with no clock, a date with another time
+word, or a bare `6/10` with neither year nor label still escalate.
+
+*Why:* a WhatsApp export of form reports (`תאריך זיהוי` / `שעה` / `איפה
+זיהה (ק.ד)`) sent every report to the model only because of the date
+field, though the date and clock are both explicit: nothing is relative,
+nothing to choose. Without the date the rules would also be wrong for a
+report sent the next day (sent 29/09 about 28/9). A bare `6/10` can be a
+fraction or a score, so only a year or the label makes it a date. On that
+export the rules now settle 39 of 42 messages, and the three left are
+genuinely relative (`היום`, `אתמול`).

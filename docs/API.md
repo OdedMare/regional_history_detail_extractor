@@ -302,7 +302,7 @@ A failure entry:
 | `source` | Meaning |
 |---|---|
 | `text` | The model's reading of the report, accepted after the checks below |
-| `text_clock` | The model returned nothing usable; an explicit `בשעה HH:MM` / `HH:MM` in the text was used, on the anchor's day (the day before if that would be over an hour after the anchor) |
+| `text_clock` | An explicit `בשעה HH:MM` / `HH:MM` in the text (read by the rules, or because the model returned nothing usable), on the anchor's day (the day before if that would be over an hour after the anchor). On the rules path, a stated date with that one clock (`תאריך זיהוי - 21/9/23` + `שעה - 15:30`, R19) gives that date instead |
 | `insert_time` | No usable time in the report; `value` is `insert_time` itself |
 | `none` | No usable time and no `insert_time` |
 

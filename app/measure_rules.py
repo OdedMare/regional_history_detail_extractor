@@ -17,18 +17,24 @@ from datetime import datetime
 
 from app.bl import rules
 
-_LINE = re.compile(r"\n(?=\d{1,2}\.\d{1,2}\.\d{4}, \d{1,2}:\d{2} - )")
-_MESSAGE = re.compile(r"(\d{1,2})\.(\d{1,2})\.(\d{4}), (\d{1,2}):(\d{2}) - [^:]+: (.*)", re.S)
-_SKIP = ("הודעה זו נמחקה",)
+# Android: "23.1.2025, 15:03 - name: text"; iOS: "[23/01/2025, 15:03:12] name: text".
+_START = r"\[?\d{1,2}[./]\d{1,2}[./]\d{4}, \d{1,2}:\d{2}(?::\d{2})?(?:\] | - )"
+_LINE = re.compile(r"\n(?=" + _START + ")")
+_MESSAGE = re.compile(
+    r"\[?(\d{1,2})[./](\d{1,2})[./](\d{4}), (\d{1,2}):(\d{2})(?::\d{2})?(?:\] | - )[^:]+: (.*)", re.S)
+_INVISIBLE = re.compile("[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+_SKIP = ("הודעה זו נמחקה", "This message was deleted", " omitted", "opened a voice chat",
+         "created this group", " added you", "end-to-end encrypted")
+_EDITED = re.compile(r"<(?:ההודעה נערכה|This message was edited)>")
 
 
 def messages(text: str):
-    for part in _LINE.split(text):
+    for part in _LINE.split(_INVISIBLE.sub("", text)):
         match = _MESSAGE.match(part)
         if not match or any(skip in match.group(6) for skip in _SKIP):
             continue
         day, month, year, hour, minute, body = match.groups()
-        body = body.replace("<ההודעה נערכה>", "").strip()
+        body = _EDITED.sub("", body).strip()
         if len(body) > 15:
             yield datetime(int(year), int(month), int(day), int(hour), int(minute)), body
 

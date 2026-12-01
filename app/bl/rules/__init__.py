@@ -4,7 +4,7 @@ not enough (R18).
 | Module | Owns |
 |---|---|
 | `../clock.py` | Explicit clocks ("בשעה 20:30"), shared with `time_resolver.py` |
-| `time_rules.py` | The time when there is none or exactly one clock; `TIME_WORDS`, what escalates |
+| `time_rules.py` | The time when there is none, exactly one clock, or a stated date with one clock (R19); `TIME_WORDS`, what escalates |
 | `coordinate_hints.py` | Coordinate-like text the scan did not explain |
 | `escalation.py` | `Escalation(code, evidence)`: one reason for the model |
 
@@ -36,7 +36,7 @@ class RulesResult:
 def run(content: str, anchor: Optional[datetime]) -> RulesResult:
     content = content or ""
     found, warnings, steps = coordinate_selection.select(content, None)
-    reasons = time_rules.escalations(content) + coordinate_hints.escalations(content, found)
+    reasons = time_rules.escalations(content, anchor) + coordinate_hints.escalations(content, found)
     return RulesResult(time_rules.resolve(content, anchor), found, warnings, steps, reasons)
 
 

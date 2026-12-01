@@ -5,7 +5,7 @@ Decides what a report says. No SQL, no HTTP, no `psycopg`.
 | File | Owns |
 |---|---|
 | `extractor.py` | `DetailExtractor.extract(content, insert_time, trace, mode)`: the rules, then -- only if they escalate, or `mode="model"` -- one model call and the checks below. Sets `method`, `escalated_because`, `needs_model` |
-| `rules/` | **No model** (R18). `time_rules.py` (no time words → `insert_time`, one clock → that clock; `TIME_WORDS`), `coordinate_hints.py` (coordinate-like text the scan did not explain), `escalation.py` (`Escalation(code, evidence)`), `run()` |
+| `rules/` | **No model** (R18). `time_rules.py` (no time words → `insert_time`, one clock → that clock, a stated date with one clock → that date (R19); `TIME_WORDS`), `coordinate_hints.py` (coordinate-like text the scan did not explain), `escalation.py` (`Escalation(code, evidence)`), `run()` |
 | `clock.py` | Explicit clocks ("בשעה 20:30", "2030", "20:30") and the anchor-day rule, shared by `rules/` and `time_resolver.py` |
 | `model_schema.py` | `SCHEMA` (what the model must return) and `load_prompt()` |
 | `coordinates/` | **No model.** `areas.py` (core + neighbours), `grids.py` (UTM by zone, shortened UTM, ITM → WGS84), `choice.py` (which reading wins), `scan.py` (the regex safety net, `explain`, WKT) |

@@ -30,3 +30,9 @@ test("several pasted messages are counted", () => {
   const r = parsePasted("23.1.2025, 15:03 - a: x\n23.1.2025, 15:04 - a: y");
   assert.equal(r.messages, 2);
 });
+
+test("ios line starting with a direction mark, english edited tag", () => {
+  const r = parsePasted("‎[06/10/2023, 15:50:27] ~ name: הדיווח לא נכון ‎<This message was edited>");
+  assert.equal(r.insertTime, "2023-10-06T15:50");
+  assert.equal(r.content, "הדיווח לא נכון");
+});

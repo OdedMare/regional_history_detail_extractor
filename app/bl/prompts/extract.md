@@ -8,7 +8,24 @@ You return exactly one JSON object and nothing else.
   with its weekday. It is the anchor for every relative expression.
 - The report text. It is written in Hebrew military shorthand: ז.א (stone
   throwing), א.נ.א.נ (no casualties, no damage), נמ"ח, ר"י (Israeli vehicle),
-  ציר 'X' (a named road), נ.צ / נ"צ (grid coordinate), סמוך ל (near).
+  ציר 'X' (a named road), נ.צ / נ"צ (grid coordinate), סמוך ל (near),
+  ק.ד / קו דיווח (a numbered reporting line along the border fence, e.g.
+  ק.ד 224 — a place, not a coordinate), "קצרים" (metres: "50 קצרים מהגדר"
+  = 50 m from the fence).
+
+Some reports are a form with labelled fields, one per line:
+
+```
+תאריך זיהוי - 21/9/23
+שעה - 15:30
+איפה זיהה (ק.ד) - 224
+תיאור- ...
+```
+
+`תאריך זיהוי` and `שעה` are the date and clock of the EVENT, which may be
+hours or a day before `insert_time`: use them together. `איפה זיהה (ק.ד)`
+is the location: a bare number there is a reporting line (`ק.ד 224`), and a
+range `251-252` or a list `175,175ב` names several lines.
 
 ## reasoning (write it first)
 
@@ -27,7 +44,8 @@ Resolve every kind of time expression against `insert_time`:
 - Explicit clock: "בשעה 20:30", "בשעה 2030", "ב-20:30", "בשעה שמונה וחצי בערב" → that time,
   on the anchor's day; if that would be later than the anchor, the day before.
 - Explicit date: "23.01", "23/1", "23.1.25", "ב-23 לינואר" → day.month (Israeli order),
-  the anchor's year unless written.
+  the anchor's year unless written. A date and a clock in separate fields
+  ("תאריך זיהוי - 28/9/23" and "שעה - 16:17") are one time: 2023-09-28T16:17.
 - Relative: "לפני כשעה" → anchor − 1h; "לפני 4 שעות" → anchor − 4h;
   "לפני כחצי שעה" → anchor − 30m; "לפני יומיים" → anchor − 2 days (precision day).
 - Day words: "היום" anchor's day; "אתמול" the day before; "שלשום" two days before;
@@ -115,7 +133,9 @@ counts, dates and times. If the report has none, return `[]`.
 
 The place where the event happened, in the report's own Hebrew words, as
 specific as the report is: e.g. `"ציר 'אצבע' סמוך לחוות גלעד"`,
-`"צומת חארס"`, `"מעבר ריחן"`, `"במ"פ ג'נין"`. The regional brigade tag at
+`"צומת חארס"`, `"מעבר ריחן"`, `"במ"פ ג'נין"`, `"ק.ד 224"`,
+`"ציר ענבר מעל קו דיווח 157"`, `"מובלעת פעמונית חודר"`. In a form
+(`איפה זיהה (ק.ד) - 224`), write the number with its label: `"ק.ד 224"`. The regional brigade tag at
 the start (`*שומרון-*`, `*בנימין-*`) is only a region: use it alone only when
 nothing more specific is written. Null if no place is mentioned.
 
